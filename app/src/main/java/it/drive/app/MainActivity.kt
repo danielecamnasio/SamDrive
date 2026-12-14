@@ -146,7 +146,7 @@ class MainActivity : AppCompatActivity() {
         if(android.os.Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
         val top=row().apply{setPadding(dp(16),dp(12),dp(8),0)}
         top.addView(txt(if(tab==0)"Drive" else if(tab==3)"I miei file" else tabs[tab],32f,true),LinearLayout.LayoutParams(0,dp(72),1f))
-        top.addView(button("⌕"){val input=AppCompatEditText(this).apply{hint="Cerca file";setText(query)};AlertDialog.Builder(this).setTitle("Cerca").setView(input).setPositiveButton("Cerca"){_,_->query=input.text.toString();if(tab==0)tab=3;render()}.setNegativeButton("Annulla",null).show()}.apply{contentDescription="Cerca"})
+        if(tab!=0) top.addView(button("⌕"){val input=AppCompatEditText(this).apply{hint="Cerca file";setText(query)};AlertDialog.Builder(this).setTitle("Cerca").setView(input).setPositiveButton("Cerca"){_,_->query=input.text.toString();if(tab==0)tab=3;render()}.setNegativeButton("Annulla",null).show()}.apply{contentDescription="Cerca"})
         top.addView(navIcon(R.drawable.ic_nav_menu,ink).apply{contentDescription="Apri menu";setOnClickListener{sideMenu()}},LinearLayout.LayoutParams(dp(48),dp(48)));root.addView(top)
         val scroll=ScrollView(this);val body=col().apply{setPadding(dp(16),0,dp(16),dp(16))};scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         if(demo)body.addView(txt("ANTEPRIMA · DATI DIMOSTRATIVI",12f,true,accent))
@@ -182,6 +182,18 @@ class MainActivity : AppCompatActivity() {
             tabs.forEachIndexed { i,label -> menu.add(0,i+1,i,label).setIcon(drawables[i]) }
             selectedItemId=tab+1
             setOnItemSelectedListener { item -> if(tab!=item.itemId-1) switch(item.itemId-1); true }
+        }
+        if(tab==0){
+            val search=row().apply{
+                gravity=Gravity.CENTER_VERTICAL
+                background=shape(if(dark)0xff333333.toInt() else 0xffe6e6e6.toInt(),32)
+                setPadding(dp(20),0,dp(20),0)
+                addView(txt("⌕",26f,false,muted),LinearLayout.LayoutParams(dp(34),-1))
+                addView(txt("Cerca",20f,true,muted),LinearLayout.LayoutParams(0,-1,1f))
+                contentDescription="Cerca file"
+                setOnClickListener {val input=AppCompatEditText(this).apply{hint="Cerca file";setText(query)};AlertDialog.Builder(this).setTitle("Cerca").setView(input).setPositiveButton("Cerca"){_,_->query=input.text.toString();if(tab==0)tab=3;render()}.setNegativeButton("Annulla",null).show()}
+            }
+            root.addView(search,LinearLayout.LayoutParams(-1,dp(56)).apply{setMargins(dp(56),dp(4),dp(56),dp(8))})
         }
         root.addView(nav,LinearLayout.LayoutParams(-1,-2))
         setContentView(root)

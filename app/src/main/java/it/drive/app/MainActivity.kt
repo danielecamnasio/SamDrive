@@ -204,10 +204,21 @@ class MainActivity : AppCompatActivity() {
         if(android.os.Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
         val top=row().apply{setPadding(dp(16),dp(12),dp(8),0)}
         top.addView(navIcon(R.drawable.ic_nav_menu,ink).apply{contentDescription="Apri menu";setOnClickListener{sideMenu()}},LinearLayout.LayoutParams(dp(48),dp(48)))
-        val heading=txt(if(tab==0)"Drive" else if(tab==3)"I miei file" else tabs[tab],32f,true)
-        top.addView(heading,LinearLayout.LayoutParams(0,dp(72),1f))
+        val pageTitle=if(tab==0)"Drive" else if(tab==3)"I miei file" else tabs[tab]
+        val heading=txt(pageTitle,24f,true).apply{alpha=0f}
+        top.addView(heading,LinearLayout.LayoutParams(0,dp(56),1f))
         root.addView(top)
-        val scroll=ScrollView(this);val body=col().apply{setPadding(dp(16),0,dp(16),dp(16))};scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        val scroll=ScrollView(this).apply{isFillViewport=true}
+        val content=col()
+        val largeTitle=txt(pageTitle,36f,true).apply{gravity=Gravity.CENTER;setPadding(dp(16),0,dp(16),0)}
+        content.addView(largeTitle,LinearLayout.LayoutParams(-1,dp(180)))
+        val body=col().apply{setPadding(dp(16),0,dp(16),dp(16))}
+        content.addView(body)
+        val spacer=View(this)
+        content.addView(spacer,LinearLayout.LayoutParams(-1,0))
+        scroll.addView(content)
+        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        scroll.post{val extra=(scroll.height+dp(180)-content.height).coerceAtLeast(0);spacer.layoutParams=LinearLayout.LayoutParams(-1,extra)}
         if(demo)body.addView(txt("ANTEPRIMA · DATI DIMOSTRATIVI",12f,true,accent))
         if(tab==0){
             section(body,"Recenti")
@@ -258,8 +269,11 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
         
         scroll.setOnScrollChangeListener { _,_,y,_,_ ->
-            val fraction=(y.toFloat()/dp(100)).coerceIn(0f,1f)
-            heading.textSize=32f-12f*fraction
+            val fraction=(y.toFloat()/dp(180)).coerceIn(0f,1f)
+            largeTitle.alpha=1f-fraction
+            largeTitle.scaleX=1f-0.25f*fraction
+            largeTitle.scaleY=1f-0.25f*fraction
+            heading.alpha=fraction
         }
     }
 }

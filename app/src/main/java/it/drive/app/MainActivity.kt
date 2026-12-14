@@ -216,8 +216,8 @@ class MainActivity : AppCompatActivity() {
             setBackgroundDrawableResource(android.R.color.transparent)
             addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0.55f)
-            setGravity(Gravity.LEFT or Gravity.CENTER_VERTICAL)
-            attributes=attributes.apply{x=dp(8);y=0}
+            setGravity(Gravity.LEFT or Gravity.TOP)
+            attributes=attributes.apply{x=dp(8);y=dp(8)}
             setWindowAnimations(0)
         }
         d.show()
@@ -264,7 +264,7 @@ class MainActivity : AppCompatActivity() {
                     AlertDialog.Builder(this@MainActivity).setTitle("Ordina per").setSingleChoiceItems(choices,sortMode*2+(if(ascending)0 else 1)){d,i->sortMode=i/2;ascending=i%2==0;d.dismiss();render()}.setNegativeButton("Annulla",null).show()
                 }
             },LinearLayout.LayoutParams(0,-2,1f))
-            controls.addView(navIcon(if(grid)R.drawable.ic_view_list else R.drawable.ic_view_grid,ink).apply{contentDescription=if(grid)"Visualizza elenco" else "Visualizza griglia";setOnClickListener{grid=!grid;render()}},LinearLayout.LayoutParams(dp(48),dp(48)))
+            controls.addView(navIcon(if(grid)R.drawable.ic_view_list else R.drawable.ic_view_grid,ink).apply{setPadding(dp(15),dp(15),dp(15),dp(15));contentDescription=if(grid)"Visualizza elenco" else "Visualizza griglia";setOnClickListener{grid=!grid;render()}},LinearLayout.LayoutParams(dp(48),dp(48)))
             body.addView(controls)
             if(!demo)empty(body)else files(body,when(tab){1->listOf(Entry("Vacanze","24 elementi","folder"),Entry("Itinerario.pdf","1,4 MB","pdf"),Entry("Presentazione","3,8 MB","doc"),Entry("Milano.jpg","3,2 MB","doc"));2->listOf(Entry("Progetto condiviso","Condiviso con me","folder"));else->examples})
         }

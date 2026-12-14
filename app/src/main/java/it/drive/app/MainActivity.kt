@@ -1,48 +1,82 @@
 package it.drive.app
-
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
 import android.os.Bundle
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
 import android.widget.*
 
 class MainActivity : Activity() {
-    private var selected = 0
-    private val tabs = listOf("Home", "Speciali", "Condivisi", "File")
-    private val symbols = listOf("⌂", "☆", "♧", "▱")
-    private val purple = Color.rgb(135,84,220)
-    private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    private val ink get() = if (dark) Color.WHITE else Color.rgb(28,27,32)
-    private val surface get() = if (dark) Color.rgb(35,35,40) else Color.WHITE
-    private val bg get() = if (dark) Color.rgb(18,18,20) else Color.rgb(243,243,247)
-    private fun dp(n:Int) = (n * resources.displayMetrics.density).toInt()
-    private fun label(s:String, size:Float = 16f) = TextView(this).apply { text=s; textSize=size; setTextColor(ink); gravity=Gravity.CENTER_VERTICAL }
-    private fun rounded(color:Int, radius:Int) = GradientDrawable().apply { setColor(color); cornerRadius=dp(radius).toFloat() }
-    private fun column() = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-    private fun action(s:String, callback:()->Unit) = label(s,16f).apply { gravity=Gravity.CENTER; setPadding(dp(16),dp(12),dp(16),dp(12)); setOnClickListener { callback() }; isFocusable=true }
-    override fun onCreate(savedInstanceState:Bundle?) { super.onCreate(savedInstanceState); selected=savedInstanceState?.getInt("tab") ?: 0; render() }
-    override fun onSaveInstanceState(outState:Bundle) { outState.putInt("tab",selected); super.onSaveInstanceState(outState) }
-    private fun unavailable() { AlertDialog.Builder(this).setTitle("Google Drive").setMessage("Connessione non ancora configurata. Questa versione è un prototipo grafico.").setPositiveButton("OK",null).show() }
-    private fun render() {
-        window.statusBarColor=bg; window.navigationBarColor=surface
-        window.decorView.systemUiVisibility=if(dark) 0 else android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        val root=column().apply { setBackgroundColor(bg) }
-        val toolbar=LinearLayout(this).apply { gravity=Gravity.END; addView(action("Cerca") { unavailable() }); addView(action("Account") { unavailable() }) }
-        root.addView(toolbar)
-        val scroll=ScrollView(this); val body=column().apply { setPadding(dp(20),dp(12),dp(20),dp(24)) }; scroll.addView(body)
-        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        body.addView(label(if(selected==0) "Drive" else tabs[selected],36f).apply { typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL); gravity=Gravity.BOTTOM; setPadding(0,dp(40),0,dp(28)) })
-        body.addView(label(listOf("Suggeriti","File speciali","Condivisi con me","Il mio Drive")[selected],19f).apply { setPadding(0,0,0,dp(12)) })
-        val panel=column().apply { background=rounded(surface,26); setPadding(dp(20),dp(24),dp(20),dp(24)) }
-        panel.addView(label("Nessun account collegato",19f)); panel.addView(label("Collega Google Drive per visualizzare i tuoi file.",15f).apply { setPadding(0,dp(12),0,dp(12)) })
-        panel.addView(action("Collega account Google") { unavailable() }.apply { setTextColor(purple) }); body.addView(panel)
-        val bottomActions=LinearLayout(this).apply { gravity=Gravity.END; setPadding(dp(16),dp(8),dp(20),dp(12)); addView(action("＋ Nuovo") { unavailable() }.apply { background=rounded(purple,24); setTextColor(Color.WHITE) }) }; root.addView(bottomActions)
-        val nav=LinearLayout(this).apply { setBackgroundColor(surface); gravity=Gravity.CENTER }
-        tabs.forEachIndexed { index, name -> val item=column().apply { gravity=Gravity.CENTER; setPadding(0,dp(8),0,dp(10)); isFocusable=true; contentDescription=name; setOnClickListener { selected=index; render() } }; item.addView(label(symbols[index],25f).apply { gravity=Gravity.CENTER; if(index==selected) setTextColor(purple) }); item.addView(label(name,12f).apply { gravity=Gravity.CENTER; if(index==selected) setTextColor(purple) }); nav.addView(item,LinearLayout.LayoutParams(0,-2,1f)) }
-        root.addView(nav); setContentView(root)
+    private var tab=0
+    private var grid=false
+    private var demo=false
+    private var query=""
+    private val tabs=listOf("Home","Speciali","Condivisi","File")
+    private val icons=listOf("⌂","☆","♧","▱")
+    private val dark get()=resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private val ink get()=if(dark) 0xfff5f3fa.toInt() else 0xff18151e.toInt()
+    private val muted get()=if(dark) 0xffbdb8cc.toInt() else 0xff655e76.toInt()
+    private val bg get()=if(dark) 0xff141318.toInt() else 0xfff5f2fb.toInt()
+    private val card get()=if(dark) 0xff25232d.toInt() else 0xfffdfbff.toInt()
+    private val accent get()=if(dark) 0xffbd9aff.toInt() else 0xff7535d8.toInt()
+    data class Entry(val name:String,val detail:String,val kind:String)
+    private val examples=listOf(Entry("Documenti","12 elementi","folder"),Entry("Foto","428 elementi","folder"),Entry("Progetti","5 elementi","folder"),Entry("Backup","2 elementi","folder"),Entry("Manuale Drive.pdf","2,8 MB","pdf"),Entry("Note riunione.docx","1,1 MB","doc"),Entry("Budget.xlsx","582 KB","sheet"))
+    private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
+    private fun col()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+    private fun row()=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+    private fun shape(c:Int,r:Int)=GradientDrawable().apply{setColor(c);cornerRadius=dp(r).toFloat()}
+    private fun txt(s:String,z:Float=16f,b:Boolean=false,c:Int=ink)=TextView(this).apply{text=s;textSize=z;setTextColor(c);if(b)typeface=Typeface.create("sans-serif-medium",0);gravity=Gravity.CENTER_VERTICAL}
+    private fun button(s:String,run:()->Unit)=txt(s,16f,true,accent).apply{gravity=Gravity.CENTER;setPadding(dp(14),dp(12),dp(14),dp(12));isFocusable=true;setOnClickListener{run()}}
+    private fun section(body:LinearLayout,s:String){body.addView(txt(s,20f,true).apply{setPadding(0,dp(22),0,dp(12))})}
+    private fun panel()=col().apply{background=shape(card,24);setPadding(dp(16),dp(12),dp(16),dp(12))}
+    private fun notice(){android.app.AlertDialog.Builder(this).setTitle("Drive").setMessage("La connessione Google Drive non è ancora implementata.").setPositiveButton("OK",null).show()}
+    override fun onCreate(state:Bundle?){super.onCreate(state);tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;demo=state?.getBoolean("demo")?:false;render()}
+    override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putBoolean("demo",demo);super.onSaveInstanceState(out)}
+    private fun switch(i:Int){tab=i;query="";render()}
+    private fun fileIcon(e:Entry)=txt(when(e.kind){"folder"->"▰";"pdf"->"PDF";"sheet"->"▦";else->"▤"},if(e.kind=="pdf")12f else 25f,true,Color.WHITE).apply{gravity=Gravity.CENTER;background=shape(when(e.kind){"folder"->0xffe6ac25.toInt();"pdf"->0xffe63243.toInt();"sheet"->0xff24985a.toInt();else->0xff3567ee.toInt()},9);layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
+    private fun sheet(title:String,options:List<String>,callback:(Int)->Unit){
+        val d=Dialog(this);val p=panel();p.addView(txt("━━━━",16f,false,muted).apply{gravity=Gravity.CENTER});p.addView(txt(title,21f,true).apply{setPadding(dp(12),dp(12),0,dp(12))})
+        options.forEachIndexed{i,s->p.addView(button(s){d.dismiss();callback(i)}.apply{gravity=Gravity.START;setTextColor(if(s=="Elimina")0xffe34a50.toInt() else ink)})}
+        d.setContentView(p);d.window?.apply{setBackgroundDrawableResource(android.R.color.transparent);setGravity(Gravity.BOTTOM);setLayout(-1,-2)};d.show();d.window?.setLayout(-1,-2)
+    }
+    private fun fileMenu(e:Entry)=sheet(e.name,listOf("Condividi","Gestisci accesso","Aggiungi a Speciali","Rendi disponibile offline","Rinomina","Sposta","Copia","Elimina")){notice()}
+    private fun entry(e:Entry,compact:Boolean=false):LinearLayout{
+        val r=if(compact)col() else row();r.setPadding(dp(8),dp(10),dp(8),dp(10));r.addView(fileIcon(e))
+        val t=col().apply{setPadding(dp(12),0,0,0);addView(txt(e.name,15f,true));addView(txt(e.detail,13f,false,muted))}
+        r.addView(t,if(compact)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f));r.addView(button("⋮"){fileMenu(e)});r.setOnClickListener{fileMenu(e)};return r
+    }
+    private fun empty(body:LinearLayout){val p=panel();p.addView(txt("Nessun account collegato",19f,true));p.addView(txt("Accedi a Google Drive per visualizzare i tuoi file.",14f,false,muted));p.addView(button("Collega account Google"){notice()});p.addView(button("Visualizza anteprima dimostrativa"){demo=true;render()});body.addView(p)}
+    private fun files(body:LinearLayout,items:List<Entry>){
+        val list=items.filter{it.name.contains(query,true)}
+        if(grid){list.chunked(2).forEach{pair->val r=row();pair.forEach{e->r.addView(entry(e,true).apply{background=shape(card,20)},LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(4),dp(4),dp(4),dp(4))})};if(pair.size==1)r.addView(View(this),LinearLayout.LayoutParams(0,1,1f));body.addView(r)}}else{val p=panel();list.forEach{p.addView(entry(it))};body.addView(p)}
+    }
+    private fun render(){
+        window.statusBarColor=bg;window.navigationBarColor=bg
+        window.decorView.systemUiVisibility=if(dark)0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        val root=col().apply{setBackgroundColor(bg)}
+        if(android.os.Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
+        val top=row().apply{setPadding(dp(16),dp(12),dp(8),0)}
+        top.addView(txt(if(tab==0)"Drive" else if(tab==3)"I miei file" else tabs[tab],32f,true),LinearLayout.LayoutParams(0,dp(72),1f))
+        top.addView(button("⌕"){val input=EditText(this).apply{hint="Cerca file";setText(query)};android.app.AlertDialog.Builder(this).setTitle("Cerca").setView(input).setPositiveButton("Cerca"){_,_->query=input.text.toString();if(tab==0)tab=3;render()}.setNegativeButton("Annulla",null).show()}.apply{contentDescription="Cerca"})
+        top.addView(button("⋮"){sheet("Drive",listOf("Account Google",if(demo)"Esci dall’anteprima" else "Anteprima dimostrativa","Cestino","Impostazioni")){i->if(i==1){demo=!demo;render()}else notice()}});root.addView(top)
+        val scroll=ScrollView(this);val body=col().apply{setPadding(dp(16),0,dp(16),dp(16))};scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        if(demo)body.addView(txt("ANTEPRIMA · DATI DIMOSTRATIVI",12f,true,accent))
+        if(tab==0){
+            section(body,"Recenti")
+            if(demo){val h=HorizontalScrollView(this);val r=row();listOf(Entry("Tramonto.jpg","Oggi, 09:41","doc"),Entry("Relazione.pdf","Ieri, 17:20","pdf"),Entry("Progetto.docx","Ieri, 16:03","doc")).forEach{e->r.addView(entry(e,true).apply{background=shape(card,20)},LinearLayout.LayoutParams(dp(150),-2).apply{setMargins(0,0,dp(8),0)})};h.addView(r);body.addView(h)}else empty(body)
+            section(body,"Accesso rapido");val quick=row();listOf("▰\nI miei file","☆\nSpeciali","♧\nCondivisi","▱\nCestino").forEachIndexed{i,s->quick.addView(button(s){when(i){0->switch(3);1->switch(1);2->switch(2);else->notice()}}.apply{background=shape(card,18);textSize=13f;setPadding(0,dp(14),0,dp(14))},LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(3),0,dp(3),0)})};body.addView(quick)
+            section(body,"Archiviazione");val p=panel();p.addView(txt(if(demo)"12,4 GB di 100 GB utilizzati" else "Spazio non disponibile",15f,true));p.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=if(demo)12 else 0;progressTintList=android.content.res.ColorStateList.valueOf(accent)});body.addView(p)
+        }else{
+            val controls=row();controls.addView(txt(if(query.isEmpty())"Nome ↑" else "Ricerca: "+query,14f,false,muted),LinearLayout.LayoutParams(0,-2,1f));controls.addView(button(if(grid)"☰" else "▦"){grid=!grid;render()}.apply{contentDescription="Cambia visualizzazione"});body.addView(controls)
+            if(!demo)empty(body)else files(body,when(tab){1->listOf(Entry("Vacanze","24 elementi","folder"),Entry("Itinerario.pdf","1,4 MB","pdf"),Entry("Presentazione","3,8 MB","doc"),Entry("Milano.jpg","3,2 MB","doc"));2->listOf(Entry("Progetto condiviso","Condiviso con me","folder"));else->examples})
+        }
+        val fab=row().apply{gravity=Gravity.END;setPadding(0,0,dp(20),dp(8));addView(button("+"){sheet("Nuovo",listOf("Cartella","Carica file","Scansiona")){notice()}}.apply{background=shape(0xff7535d8.toInt(),32);setTextColor(Color.WHITE);textSize=30f;contentDescription="Nuovo"},LinearLayout.LayoutParams(dp(60),dp(60)))};root.addView(fab)
+        val nav=row().apply{setPadding(dp(8),dp(4),dp(8),dp(8))}
+        tabs.forEachIndexed{i,s->val item=col().apply{gravity=Gravity.CENTER;isFocusable=true;contentDescription=s;setOnClickListener{switch(i)}};item.addView(txt(icons[i],26f,true,if(tab==i)accent else ink).apply{gravity=Gravity.CENTER;if(tab==i)background=shape(if(dark)0xff3d2c55.toInt() else 0xffeaddff.toInt(),22)},LinearLayout.LayoutParams(dp(60),dp(38)));item.addView(txt(s,12f,tab==i,if(tab==i)accent else ink));nav.addView(item,LinearLayout.LayoutParams(0,-2,1f))};root.addView(nav);setContentView(root)
     }
 }

@@ -134,20 +134,23 @@ class MainActivity : AppCompatActivity() {
             setBackgroundDrawableResource(android.R.color.transparent)
             addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0.55f)
-            setGravity(Gravity.START or Gravity.CENTER_VERTICAL)
+            setGravity(Gravity.START or Gravity.TOP)
         }
         d.show()
-        d.window?.setLayout((resources.displayMetrics.widthPixels*0.84f).toInt(),-2)
+        p.translationX=-resources.displayMetrics.widthPixels.toFloat()*0.84f
+        p.animate().translationX(0f).setDuration(240).start()
+        d.window?.setLayout((resources.displayMetrics.widthPixels*0.84f).toInt(),-1)
     }
     private fun render(){
         window.statusBarColor=bg;window.navigationBarColor=bg
         window.decorView.systemUiVisibility=if(dark)0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        val root=col().apply{setBackgroundColor(bg)}
+        val root=col().apply{setBackgroundColor(bg);isFocusableInTouchMode=true;requestFocus()}
         if(android.os.Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
         val top=row().apply{setPadding(dp(16),dp(12),dp(8),0)}
-        top.addView(txt(if(tab==0)"Drive" else if(tab==3)"I miei file" else tabs[tab],32f,true),LinearLayout.LayoutParams(0,dp(72),1f))
-        if(tab!=0) top.addView(button("⌕"){val input=AppCompatEditText(this@MainActivity).apply{hint="Cerca file";setText(query)};AlertDialog.Builder(this@MainActivity).setTitle("Cerca").setView(input).setPositiveButton("Cerca"){_,_->query=input.text.toString();if(tab==0)tab=3;render()}.setNegativeButton("Annulla",null).show()}.apply{contentDescription="Cerca"})
-        top.addView(navIcon(R.drawable.ic_nav_menu,ink).apply{contentDescription="Apri menu";setOnClickListener{sideMenu()}},LinearLayout.LayoutParams(dp(48),dp(48)));root.addView(top)
+        top.addView(navIcon(R.drawable.ic_nav_menu,ink).apply{contentDescription="Apri menu";setOnClickListener{sideMenu()}},LinearLayout.LayoutParams(dp(48),dp(48)))
+        val heading=txt(if(tab==0)"Drive" else if(tab==3)"I miei file" else tabs[tab],32f,true)
+        top.addView(heading,LinearLayout.LayoutParams(0,dp(72),1f))
+        root.addView(top)
         val scroll=ScrollView(this);val body=col().apply{setPadding(dp(16),0,dp(16),dp(16))};scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         if(demo)body.addView(txt("ANTEPRIMA · DATI DIMOSTRATIVI",12f,true,accent))
         if(tab==0){
@@ -165,40 +168,55 @@ class MainActivity : AppCompatActivity() {
             addView(FloatingActionButton(this@MainActivity).apply {
                 setImageResource(R.drawable.ic_upload)
                 customSize=dp(44)
+                maxImageSize=dp(24)
+                useCompatPadding=false
                 imageTintList=android.content.res.ColorStateList.valueOf(Color.WHITE)
                 backgroundTintList=android.content.res.ColorStateList.valueOf(0xffa574eb.toInt())
                 contentDescription="Carica file"
                 setOnClickListener { sheet("Nuovo",listOf("Cartella","Carica file","Scansiona")){notice()} }
-            },LinearLayout.LayoutParams(dp(48),dp(48)))
+            },LinearLayout.LayoutParams(dp(44),dp(44)))
         }
         root.addView(fab)
-        val nav=BottomNavigationView(this).apply {
-            setBackgroundColor(bg)
-            val colors=android.content.res.ColorStateList(
-                arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),
-                intArrayOf(accent,muted))
-            itemIconTintList=colors
-            itemTextColor=colors
+        val nav=row().apply {
+            setPadding(dp(8),dp(4),dp(8),dp(8))
             val drawables=listOf(R.drawable.ic_nav_home,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_folder)
-            tabs.forEachIndexed { i,label -> menu.add(0,i+1,i,label).setIcon(drawables[i]) }
-            selectedItemId=tab+1
-            setOnItemSelectedListener { item -> if(tab!=item.itemId-1) switch(item.itemId-1); true }
+            tabs.forEachIndexed { i,label ->
+                val item=col().apply {
+                    gravity=Gravity.CENTER
+                    val tint=if(tab==i)accent else ink
+                    addView(navIcon(drawables[i],tint),LinearLayout.LayoutParams(dp(40),dp(32)))
+                    addView(txt(label,12f,tab==i,tint).apply{gravity=Gravity.CENTER})
+                    contentDescription=label
+                    setOnClickListener{switch(i)}
+                }
+                addView(item,LinearLayout.LayoutParams(0,dp(56),1f))
+            }
         }
         if(tab==0){
             val search=row().apply{
                 gravity=Gravity.CENTER_VERTICAL
                 background=shape(if(dark)0xff333333.toInt() else 0xffe6e6e6.toInt(),32)
                 setPadding(dp(20),0,dp(20),0)
-                addView(txt("⌕",26f,false,muted),LinearLayout.LayoutParams(dp(34),-1))
-                addView(txt("Cerca",20f,true,muted),LinearLayout.LayoutParams(0,-1,1f))
-                contentDescription="Cerca file"
-                setOnClickListener {val input=AppCompatEditText(this@MainActivity).apply{hint="Cerca file";setText(query)};AlertDialog.Builder(this@MainActivity).setTitle("Cerca").setView(input).setPositiveButton("Cerca"){_,_->query=input.text.toString();if(tab==0)tab=3;render()}.setNegativeButton("Annulla",null).show()}
+                addView(navIcon(android.R.drawable.ic_menu_search,muted),LinearLayout.LayoutParams(dp(32),-1))
+                addView(AppCompatEditText(this@MainActivity).apply {
+                    hint="Cerca";setSingleLine(true);setTextColor(ink);setHintTextColor(muted)
+                    textSize=18f;background=null;setPadding(dp(8),0,0,0)
+                    imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                    setOnEditorActionListener { _,action,_ ->
+                        if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){
+                            query=text.toString()
+                            (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(windowToken,0)
+                            tab=3;render();true
+                        }else false
+                    }
+                },LinearLayout.LayoutParams(0,-1,1f))
+
             }
             root.addView(search,LinearLayout.LayoutParams(-1,dp(56)).apply{setMargins(dp(56),dp(4),dp(56),dp(8))})
         }
         root.addView(nav,LinearLayout.LayoutParams(-1,-2))
         setContentView(root)
-        val heading=top.getChildAt(0) as AppCompatTextView
+        
         scroll.setOnScrollChangeListener { _,_,y,_,_ ->
             val fraction=(y.toFloat()/dp(100)).coerceIn(0f,1f)
             heading.textSize=32f-12f*fraction

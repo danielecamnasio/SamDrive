@@ -209,10 +209,36 @@ class MainActivity : AppCompatActivity() {
     private fun toggleSelection(e:Entry){selecting=true;if(!selected.add(e))selected.remove(e);render()}
     private fun tapEntry(e:Entry){if(selecting)toggleSelection(e) else openEntry(e)}
     private fun selectionMark(e:Entry)=txt(if(e in selected)"✓" else "○",24f,true,if(e in selected)accent else muted).apply{gravity=Gravity.CENTER;contentDescription=if(e in selected)"Selezionato" else "Non selezionato"}
+    private fun actionIcon(index:Int):View=object:View(this){
+        private val pen=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
+            color=accent;style=android.graphics.Paint.Style.STROKE;strokeWidth=1.8f
+            strokeCap=android.graphics.Paint.Cap.ROUND;strokeJoin=android.graphics.Paint.Join.ROUND
+        }
+        override fun onDraw(canvas:android.graphics.Canvas){
+            super.onDraw(canvas)
+            val scale=minOf(width,height)/24f
+            canvas.save();canvas.translate((width-24*scale)/2,(height-24*scale)/2);canvas.scale(scale,scale)
+            when(index){
+                0->{canvas.drawLine(3f,12f,19f,12f,pen);canvas.drawLine(14f,7f,19f,12f,pen);canvas.drawLine(14f,17f,19f,12f,pen);canvas.drawLine(21f,5f,21f,19f,pen)}
+                1->{canvas.drawRoundRect(8f,8f,21f,21f,2f,2f,pen);val p=android.graphics.Path().apply{moveTo(16f,5f);lineTo(16f,3f);lineTo(3f,3f);lineTo(3f,16f);lineTo(5f,16f)};canvas.drawPath(p,pen)}
+                2->{canvas.drawLine(4f,6f,20f,6f,pen);canvas.drawLine(9f,3f,15f,3f,pen);val p=android.graphics.Path().apply{moveTo(6f,6f);lineTo(7f,21f);lineTo(17f,21f);lineTo(18f,6f)};canvas.drawPath(p,pen);canvas.drawLine(10f,10f,10f,17f,pen);canvas.drawLine(14f,10f,14f,17f,pen)}
+                else->{pen.style=android.graphics.Paint.Style.FILL;for(y in listOf(5f,12f,19f))canvas.drawCircle(12f,y,1.7f,pen);pen.style=android.graphics.Paint.Style.STROKE}
+            }
+            canvas.restore()
+        }
+    }
     private fun selectionBar():View=row().apply{
         background=shape(if(dark)0xf0333333.toInt() else 0xf0e6e6e6.toInt(),32)
-        listOf("⇥" to "Sposta","▢" to "Copia","♲" to "Elimina","⋮" to "Altro").forEachIndexed{i,p->
-            addView(col().apply{gravity=Gravity.CENTER;addView(txt(p.first,24f,true,accent));addView(txt(p.second,12f,false,accent));alpha=if(selected.isEmpty())0.4f else 1f;setOnClickListener{if(selected.isNotEmpty())selectionAction(i)}},LinearLayout.LayoutParams(0,-1,1f))
+        gravity=Gravity.CENTER;setPadding(dp(8),0,dp(8),0)
+        listOf("Sposta","Copia","Elimina","Altro").forEachIndexed{i,label->
+            addView(col().apply{
+                gravity=Gravity.CENTER
+                addView(actionIcon(i),LinearLayout.LayoutParams(dp(24),dp(24)).apply{gravity=Gravity.CENTER_HORIZONTAL})
+                addView(txt(label,12f,false,accent).apply{gravity=Gravity.CENTER;includeFontPadding=false;isSingleLine=true},LinearLayout.LayoutParams(-1,dp(18)).apply{topMargin=dp(4)})
+                alpha=if(selected.isEmpty())0.4f else 1f
+                contentDescription=label;isEnabled=selected.isNotEmpty()
+                setOnClickListener{if(selected.isNotEmpty())selectionAction(i)}
+            },LinearLayout.LayoutParams(0,-1,1f))
         }
     }
     private fun selectionAction(i:Int){

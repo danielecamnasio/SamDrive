@@ -32,7 +32,7 @@ class MainActivity : AppCompatActivity() {
     private val muted get()=if(dark) 0xffbdb8cc.toInt() else 0xff655e76.toInt()
     private val bg get()=if(dark) 0xff141318.toInt() else 0xfff5f2fb.toInt()
     private val card get()=if(dark) 0xff25232d.toInt() else 0xfffdfbff.toInt()
-    private val accent get()=if(dark) 0xffbd9aff.toInt() else 0xff7535d8.toInt()
+    private val accent get()=if(dark) 0xffbd98f4.toInt() else 0xffa574eb.toInt()
     data class Entry(val name:String,val detail:String,val kind:String)
     private val examples=listOf(Entry("Documenti","12 elementi","folder"),Entry("Foto","428 elementi","folder"),Entry("Progetti","5 elementi","folder"),Entry("Backup","2 elementi","folder"),Entry("Manuale Drive.pdf","2,8 MB","pdf"),Entry("Note riunione.docx","1,1 MB","doc"),Entry("Budget.xlsx","582 KB","sheet"))
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
@@ -166,7 +166,7 @@ class MainActivity : AppCompatActivity() {
                 setImageResource(R.drawable.ic_upload)
                 customSize=dp(44)
                 imageTintList=android.content.res.ColorStateList.valueOf(Color.WHITE)
-                backgroundTintList=android.content.res.ColorStateList.valueOf(0xff7535d8.toInt())
+                backgroundTintList=android.content.res.ColorStateList.valueOf(0xffa574eb.toInt())
                 contentDescription="Carica file"
                 setOnClickListener { sheet("Nuovo",listOf("Cartella","Carica file","Scansiona")){notice()} }
             },LinearLayout.LayoutParams(dp(48),dp(48)))

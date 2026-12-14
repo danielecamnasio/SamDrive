@@ -135,7 +135,12 @@ class MainActivity : AppCompatActivity() {
         content.addView(spacer,LinearLayout.LayoutParams(-1,0))
         scroll.addView(content)
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        scroll.post{val extra=(scroll.height+dp(192)-content.height).coerceAtLeast(0);spacer.layoutParams=LinearLayout.LayoutParams(-1,extra)}
+        scroll.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->
+            val minimumScroll=dp(136)
+            val naturalHeight=content.height-spacer.height
+            val extra=(scroll.height+minimumScroll-naturalHeight).coerceAtLeast(0)
+            if(spacer.layoutParams.height!=extra)spacer.layoutParams=LinearLayout.LayoutParams(-1,extra)
+        }
         fun heading(label:String){body.addView(txt(label,16f,true,muted).apply{setPadding(dp(20),dp(20),0,dp(10))})}
         fun group()=col().apply{background=shape(if(dark)0xff191919.toInt() else Color.WHITE,28);setPadding(dp(20),0,dp(20),0)}
         fun line(p:LinearLayout){p.addView(View(this).apply{setBackgroundColor(if(dark)0xff383838.toInt() else 0xffdddddd.toInt())},LinearLayout.LayoutParams(-1,dp(1)))}
@@ -220,7 +225,12 @@ class MainActivity : AppCompatActivity() {
         content.addView(spacer,LinearLayout.LayoutParams(-1,0))
         scroll.addView(content)
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        scroll.post{val extra=(scroll.height+dp(192)-content.height).coerceAtLeast(0);spacer.layoutParams=LinearLayout.LayoutParams(-1,extra)}
+        scroll.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->
+            val minimumScroll=dp(136)
+            val naturalHeight=content.height-spacer.height
+            val extra=(scroll.height+minimumScroll-naturalHeight).coerceAtLeast(0)
+            if(spacer.layoutParams.height!=extra)spacer.layoutParams=LinearLayout.LayoutParams(-1,extra)
+        }
         if(demo)body.addView(txt("ANTEPRIMA · DATI DIMOSTRATIVI",12f,true,accent))
         if(tab==0){
             section(body,"Recenti")

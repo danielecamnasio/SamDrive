@@ -198,9 +198,10 @@ class MainActivity : AppCompatActivity() {
                 background=shape(if(dark)0xff333333.toInt() else 0xffe6e6e6.toInt(),32)
                 setPadding(dp(20),0,dp(20),0)
 
+                addView(navIcon(R.drawable.ic_search,muted),LinearLayout.LayoutParams(dp(32),-1))
                 addView(AppCompatEditText(this@MainActivity).apply {
                     hint="Cerca";setSingleLine(true);setTextColor(ink);setHintTextColor(muted)
-                    textSize=18f;background=null;setPadding(0,0,0,0)
+                    textSize=18f;background=null;setPadding(dp(8),0,0,0)
                     imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
                     setOnEditorActionListener { _,action,_ ->
                         if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){

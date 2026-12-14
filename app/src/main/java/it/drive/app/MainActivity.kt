@@ -50,8 +50,20 @@ class MainActivity : AppCompatActivity() {
     private fun fileIcon(e:Entry)=txt(when(e.kind){"folder"->"▰";"pdf"->"PDF";"sheet"->"▦";else->"▤"},if(e.kind=="pdf")12f else 25f,true,Color.WHITE).apply{gravity=Gravity.CENTER;background=shape(when(e.kind){"folder"->0xffe6ac25.toInt();"pdf"->0xffe63243.toInt();"sheet"->0xff24985a.toInt();else->0xff3567ee.toInt()},9);layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
     private fun sheet(title:String,options:List<String>,callback:(Int)->Unit){
         val d=BottomSheetDialog(this);val p=panel();p.addView(txt("━━━━",16f,false,muted).apply{gravity=Gravity.CENTER});p.addView(txt(title,21f,true).apply{setPadding(dp(12),dp(12),0,dp(12))})
-        options.forEachIndexed{i,s->p.addView(button(s){d.dismiss();callback(i)}.apply{gravity=Gravity.START;setTextColor(if(s=="Elimina")0xffe34a50.toInt() else ink)})}
+        options.forEachIndexed{i,s->
+            if(title=="Nuovo"){
+                p.addView(row().apply{
+                    setPadding(dp(8),0,dp(8),0)
+                    addView(navIcon(listOf(R.drawable.ic_new_folder,R.drawable.ic_upload,R.drawable.ic_scan)[i],ink),LinearLayout.LayoutParams(dp(44),dp(48)))
+                    addView(txt(s,18f,true),LinearLayout.LayoutParams(0,dp(48),1f))
+                    setOnClickListener{d.dismiss();callback(i)}
+                })
+            }else p.addView(button(s){d.dismiss();callback(i)}.apply{gravity=Gravity.START;setTextColor(if(s=="Elimina")0xffe34a50.toInt() else ink)})
+        }
         d.setContentView(p);d.show()
+        d.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.setBackgroundColor(Color.TRANSPARENT)
+        d.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        d.window?.navigationBarColor=Color.TRANSPARENT
     }
     private fun fileMenu(e:Entry)=sheet(e.name,listOf("Condividi","Gestisci accesso","Aggiungi a Speciali","Rendi disponibile offline","Rinomina","Sposta","Copia","Elimina")){notice()}
     private fun entry(e:Entry,compact:Boolean=false):LinearLayout{

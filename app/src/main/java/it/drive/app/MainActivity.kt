@@ -470,21 +470,26 @@ class MainActivity : AppCompatActivity() {
             }
             p.addView(item)
         }
+        val bars=windowManager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        p.setPadding(dp(16),bars.top+dp(8),dp(16),bars.bottom+dp(24))
         d.setContentView(p)
         d.window?.apply{
             setBackgroundDrawableResource(android.R.color.transparent)
             addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0.55f)
             setGravity(Gravity.LEFT or Gravity.TOP)
-            attributes=attributes.apply{x=dp(8);y=dp(8)}
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(this,false)
+            addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
+            statusBarColor=Color.TRANSPARENT
+            navigationBarColor=Color.TRANSPARENT
+            attributes=attributes.apply{x=0;y=0;layoutInDisplayCutoutMode=android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS}
             setWindowAnimations(0)
         }
         d.show()
         p.translationX=-resources.displayMetrics.widthPixels.toFloat()*0.84f
         p.animate().translationX(0f).setDuration(240).start()
         val bounds=windowManager.currentWindowMetrics.bounds
-        val bars=windowManager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars())
-        d.window?.setLayout((resources.displayMetrics.widthPixels*0.84f).toInt(),(bounds.height()-bars.top-bars.bottom-dp(16)).coerceAtLeast(dp(240)))
+        d.window?.setLayout((resources.displayMetrics.widthPixels*0.84f).toInt(),bounds.height())
     }
     private fun render(){
         settingsOpen=false

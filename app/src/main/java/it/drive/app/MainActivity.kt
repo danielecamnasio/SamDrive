@@ -24,6 +24,14 @@ class MainActivity : AppCompatActivity() {
     private var accessToken:String?=null
     private var accountLabel:String?=null
     private var connecting=false
+    private var restoringSession=false
+    private val sessionPrefs by lazy { getSharedPreferences("drive_session",MODE_PRIVATE) }
+    private fun restoreSession(){
+        val email=sessionPrefs.getString("account_email",null) ?: return
+        if(connecting || accessToken!=null)return
+        restoringSession=true
+        connectGoogle(email)
+    }
     private val authorization by lazy { com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this) }
     private fun authorizationError(e:Exception):String {
         val status=(e as? com.google.android.gms.common.api.ApiException)?.statusCode
@@ -35,14 +43,16 @@ class MainActivity : AppCompatActivity() {
             catch(e:Exception){ connectionError(authorizationError(e)+" Esito Android: "+result.resultCode) }
         }else connectionError("Google non ha restituito dati di autorizzazione. Esito Android: "+result.resultCode+". Verifica che l’account sia incluso negli utenti di test OAuth.")
     }
-    private fun connectGoogle(){
+    private fun connectGoogle(email:String?=sessionPrefs.getString("account_email",null)){
         if(connecting)return
         connecting=true
         val request=com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
             .setRequestedScopes(listOf(com.google.android.gms.common.api.Scope("https://www.googleapis.com/auth/drive")))
+            .apply { if(!email.isNullOrBlank()) setAccount(android.accounts.Account(email,"com.google")) }
             .build()
         authorization.authorize(request).addOnSuccessListener(this){ result ->
             if(result.hasResolution()){
+                if(restoringSession){connectionError("Accedi nuovamente a Google Drive.");return@addOnSuccessListener}
                 val pending=result.pendingIntent
                 if(pending!=null) authorizationLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(pending.intentSender).build())
                 else connectionError("Autorizzazione Google non disponibile.")
@@ -51,6 +61,11 @@ class MainActivity : AppCompatActivity() {
     }
     private fun connectionError(message:String){
         connecting=false
+        if(restoringSession){
+            restoringSession=false
+            if(!isFinishing && !isDestroyed){if(settingsOpen)settings() else render()}
+            return
+        }
         if(!isFinishing && !isDestroyed) AlertDialog.Builder(this).setTitle("Google Drive").setMessage(message).setPositiveButton("OK",null).show()
     }
     private fun acceptAuthorization(result:com.google.android.gms.auth.api.identity.AuthorizationResult){
@@ -65,22 +80,34 @@ class MainActivity : AppCompatActivity() {
                     connection.setRequestProperty("Authorization","Bearer "+token)
                     if(connection.responseCode!=200)throw java.io.IOException("Drive API "+connection.responseCode)
                     val user=org.json.JSONObject(connection.inputStream.bufferedReader().use{it.readText()}).getJSONObject("user")
-                    user.optString("emailAddress").ifBlank{user.optString("displayName","Account Google")}
+                    user.optString("emailAddress").also{if(it.isBlank())throw java.io.IOException("Missing account email")}
                 }finally{connection.disconnect()}
                 runOnUiThread{
                     if(!isFinishing && !isDestroyed){
-                        accessToken=token;accountLabel=label;connecting=false;demo=false
+                        val expected=sessionPrefs.getString("account_email",null)
+                        if(expected!=null && !expected.equals(label,true)){connectionError("Account Google diverso da quello salvato.");return@runOnUiThread}
+                        val wasRestoring=restoringSession
+                        accessToken=token;accountLabel=label;connecting=false;restoringSession=false;demo=false
+                        sessionPrefs.edit().putString("account_email",label).apply()
                         if(settingsOpen)settings() else render()
-                        Toast.makeText(this,"Account Google collegato",Toast.LENGTH_SHORT).show()
+                        if(!wasRestoring)Toast.makeText(this,"Account Google collegato",Toast.LENGTH_SHORT).show()
                     }
                 }
             }catch(e:Exception){runOnUiThread{connectionError("Accesso a Google Drive non riuscito. Riprova.")}}
         }.start()
     }
     private fun accountAction(){
-        if(accountLabel==null){connectGoogle();return}
+        if(accountLabel==null){
+            val saved=sessionPrefs.getString("account_email",null)
+            if(saved==null){connectGoogle();return}
+            AlertDialog.Builder(this).setTitle("Account Google").setMessage(saved)
+                .setPositiveButton("Ricollega"){_,_->connectGoogle(saved)}
+                .setNeutralButton("Disconnetti"){_,_->sessionPrefs.edit().remove("account_email").apply();if(settingsOpen)settings() else render()}
+                .setNegativeButton("Annulla",null).show()
+            return
+        }
         AlertDialog.Builder(this).setTitle("Account Google").setMessage(accountLabel)
-            .setPositiveButton("Disconnetti"){_,_->accessToken=null;accountLabel=null;if(settingsOpen)settings() else render()}
+            .setPositiveButton("Disconnetti"){_,_->accessToken=null;accountLabel=null;sessionPrefs.edit().remove("account_email").apply();if(settingsOpen)settings() else render()}
             .setNegativeButton("Annulla",null).show()
     }
     private var tab=0
@@ -109,7 +136,7 @@ class MainActivity : AppCompatActivity() {
     private fun section(body:LinearLayout,s:String){body.addView(txt(s,20f,true).apply{setPadding(0,dp(22),0,dp(12))})}
     private fun panel()=col().apply{background=shape(card,24);setPadding(dp(16),dp(12),dp(16),dp(12))}
     private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Drive").setMessage("La connessione Google Drive non è ancora implementata.").setPositiveButton("OK",null).show()}
-    override fun onCreate(state:Bundle?){super.onCreate(state);tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;demo=state?.getBoolean("demo")?:false;render()}
+    override fun onCreate(state:Bundle?){super.onCreate(state);tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;demo=state?.getBoolean("demo")?:false;restoreSession();render()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putBoolean("demo",demo);super.onSaveInstanceState(out)}
     private fun switch(i:Int){tab=i;query="";render()}
     private fun fileIcon(e:Entry)=txt(when(e.kind){"folder"->"▰";"pdf"->"PDF";"sheet"->"▦";else->"▤"},if(e.kind=="pdf")12f else 25f,true,Color.WHITE).apply{gravity=Gravity.CENTER;background=shape(when(e.kind){"folder"->0xffe6ac25.toInt();"pdf"->0xffe63243.toInt();"sheet"->0xff24985a.toInt();else->0xff3567ee.toInt()},9);layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
@@ -144,7 +171,7 @@ class MainActivity : AppCompatActivity() {
         val t=col().apply{setPadding(dp(12),0,0,0);addView(txt(e.name,15f,true));addView(txt(e.detail,13f,false,muted))}
         r.addView(t,if(compact)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f));r.addView(button("⋮"){fileMenu(e)});r.setOnClickListener{fileMenu(e)};return r
     }
-    private fun empty(body:LinearLayout){val p=panel();p.addView(txt(accountLabel?:"Nessun account collegato",19f,true));p.addView(txt(if(accountLabel==null)"Accedi a Google Drive per visualizzare i tuoi file." else "Account collegato. Visualizzazione file in preparazione.",14f,false,muted));p.addView(button(if(accountLabel==null)"Collega account Google" else "Gestisci account Google"){accountAction()});p.addView(button("Visualizza anteprima dimostrativa"){demo=true;render()});body.addView(p)}
+    private fun empty(body:LinearLayout){val p=panel();p.addView(txt(accountLabel?:sessionPrefs.getString("account_email",null)?.let{if(connecting)"Connessione in corso…" else "$it · Da ricollegare"}?:"Nessun account collegato",19f,true));p.addView(txt(if(accountLabel==null)"Accedi a Google Drive per visualizzare i tuoi file." else "Account collegato. Visualizzazione file in preparazione.",14f,false,muted));p.addView(button(if(accountLabel==null)"Collega account Google" else "Gestisci account Google"){accountAction()});p.addView(button("Visualizza anteprima dimostrativa"){demo=true;render()});body.addView(p)}
     private class EntryHolder(val frame:LinearLayout):RecyclerView.ViewHolder(frame)
     private fun files(body:LinearLayout,items:List<Entry>){
         val filtered=items.filter{it.name.contains(query,true)}

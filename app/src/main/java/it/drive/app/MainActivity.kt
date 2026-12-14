@@ -202,6 +202,23 @@ class MainActivity : AppCompatActivity() {
     }
     private val folders=mutableListOf<Entry>()
     private var folderOrigin=3
+    private var selecting=false
+    private val selected=linkedSetOf<Entry>()
+    private var visibleEntries:List<Entry> = emptyList()
+    private fun cancelSelection(){selecting=false;selected.clear();render()}
+    private fun toggleSelection(e:Entry){selecting=true;if(!selected.add(e))selected.remove(e);render()}
+    private fun tapEntry(e:Entry){if(selecting)toggleSelection(e) else openEntry(e)}
+    private fun selectionMark(e:Entry)=txt(if(e in selected)"✓" else "○",24f,true,if(e in selected)accent else muted).apply{gravity=Gravity.CENTER;contentDescription=if(e in selected)"Selezionato" else "Non selezionato"}
+    private fun selectionBar():View=row().apply{
+        background=shape(if(dark)0xf0333333.toInt() else 0xf0e6e6e6.toInt(),32)
+        listOf("⇥" to "Sposta","▢" to "Copia","♲" to "Elimina","⋮" to "Altro").forEachIndexed{i,p->
+            addView(col().apply{gravity=Gravity.CENTER;addView(txt(p.first,24f,true,accent));addView(txt(p.second,12f,false,accent));alpha=if(selected.isEmpty())0.4f else 1f;setOnClickListener{if(selected.isNotEmpty())selectionAction(i)}},LinearLayout.LayoutParams(0,-1,1f))
+        }
+    }
+    private fun selectionAction(i:Int){
+        if(i==3)sheet("Altro",listOf("Condividi","Rinomina","Aggiungi a Speciali","Gestisci accesso","Rendi disponibile offline")){Toast.makeText(this,"Funzione in preparazione",Toast.LENGTH_SHORT).show()}
+        else Toast.makeText(this,"Funzione in preparazione",Toast.LENGTH_SHORT).show()
+    }
     private var quotaText="Spazio non disponibile"
     private var quotaPercent=0
     private var globalSearch=false
@@ -325,7 +342,7 @@ class MainActivity : AppCompatActivity() {
     private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Drive").setMessage("La connessione Google Drive non è ancora implementata.").setPositiveButton("OK",null).show()}
     override fun onCreate(state:Bundle?){super.onCreate(state);tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;demo=state?.getBoolean("demo")?:false;restoreSession();render()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putBoolean("demo",demo);super.onSaveInstanceState(out)}
-    private fun switch(i:Int){tab=i;folders.clear();query="";globalSearch=false;if(accessToken!=null)loadRootFiles();render()}
+    private fun switch(i:Int){selecting=false;selected.clear();tab=i;folders.clear();query="";globalSearch=false;if(accessToken!=null)loadRootFiles();render()}
     private fun fallbackIcon(e:Entry)=txt(when(e.kind){"folder"->"▰";"pdf"->"PDF";"sheet"->"▦";else->"▤"},if(e.kind=="pdf")12f else 25f,true,Color.WHITE).apply{gravity=Gravity.CENTER;background=shape(when(e.kind){"folder"->0xffe6ac25.toInt();"pdf"->0xffe63243.toInt();"sheet"->0xff24985a.toInt();else->0xff3567ee.toInt()},9);layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
     private val thumbnails=object:android.util.LruCache<String,android.graphics.Bitmap>(16*1024*1024){override fun sizeOf(key:String,value:android.graphics.Bitmap)=value.byteCount}
     private val imagePool=java.util.concurrent.Executors.newFixedThreadPool(3)
@@ -358,6 +375,7 @@ class MainActivity : AppCompatActivity() {
     private fun listEntry(e:Entry):View=col().apply{
         val line=row().apply{
             setPadding(dp(10),dp(10),dp(4),dp(10))
+            if(selecting)addView(selectionMark(e),LinearLayout.LayoutParams(dp(42),dp(42)))
             addView(fileIcon(e))
             val labels=col().apply{
                 setPadding(dp(18),0,0,0)
@@ -365,7 +383,7 @@ class MainActivity : AppCompatActivity() {
                 addView(row().apply{addView(txt(dateLabel(e),14f,false,muted),LinearLayout.LayoutParams(0,-2,1f));addView(txt(if(e.kind=="folder")"Cartella" else e.detail,14f,false,muted))})
             }
             addView(labels,LinearLayout.LayoutParams(0,-2,1f))
-            setOnClickListener{openEntry(e)};setOnLongClickListener{fileMenu(e);true}
+            setOnClickListener{tapEntry(e)};setOnLongClickListener{toggleSelection(e);true}
         }
         addView(line,LinearLayout.LayoutParams(-1,dp(72)))
         addView(View(this@MainActivity).apply{setBackgroundColor(if(dark)0xff383838.toInt() else 0xffdddddd.toInt())},LinearLayout.LayoutParams(-1,dp(1)).apply{leftMargin=dp(70)})
@@ -376,7 +394,7 @@ class MainActivity : AppCompatActivity() {
         val art=if(e.kind=="folder")folderArt() else fileIcon(e)
         addView(art,FrameLayout.LayoutParams(-1,-1))
         addView(txt(e.name,12f,true,Color.WHITE).apply{setSingleLine(true);ellipsize=android.text.TextUtils.TruncateAt.MIDDLE;setPadding(dp(5),0,dp(5),dp(4));if(e.kind!="folder")setBackgroundColor(0x99000000.toInt())},FrameLayout.LayoutParams(-1,dp(24),Gravity.BOTTOM))
-        contentDescription=e.name;setOnClickListener{openEntry(e)};setOnLongClickListener{fileMenu(e);true}
+        if(selecting)addView(selectionMark(e).apply{background=shape(card,20)},FrameLayout.LayoutParams(dp(28),dp(28),Gravity.TOP or Gravity.LEFT));contentDescription=e.name;setOnClickListener{tapEntry(e)};setOnLongClickListener{toggleSelection(e);true}
     }
     private fun fileIcon(e:Entry):View {
         if(e.kind=="folder")return folderArt().apply{layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
@@ -441,7 +459,7 @@ class MainActivity : AppCompatActivity() {
     private fun entry(e:Entry,compact:Boolean=false):LinearLayout{
         val r=if(compact)col() else row();r.setPadding(dp(8),dp(10),dp(8),dp(10));r.addView(fileIcon(e))
         val t=col().apply{setPadding(dp(12),0,0,0);addView(txt(e.name,15f,true));addView(txt(e.detail,13f,false,muted))}
-        r.addView(t,if(compact)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f));r.addView(button("⋮"){fileMenu(e)});r.setOnClickListener{openEntry(e)};r.setOnLongClickListener{fileMenu(e);true};return r
+        r.addView(t,if(compact)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f));if(selecting)r.addView(selectionMark(e));r.setOnClickListener{tapEntry(e)};r.setOnLongClickListener{toggleSelection(e);true};return r
     }
     private fun empty(body:LinearLayout){val p=panel();p.addView(txt(accountLabel?:sessionPrefs.getString("account_email",null)?.let{if(connecting)"Connessione in corso…" else "$it · Da ricollegare"}?:"Nessun account collegato",19f,true));p.addView(txt(if(accountLabel==null)"Accedi a Google Drive per visualizzare i tuoi file." else "Account collegato. Visualizzazione file in preparazione.",14f,false,muted));p.addView(button(if(accountLabel==null)"Collega account Google" else "Gestisci account Google"){accountAction()});p.addView(button("Visualizza anteprima dimostrativa"){demo=true;render()});body.addView(p)}
     private class EntryHolder(val frame:LinearLayout):RecyclerView.ViewHolder(frame)
@@ -454,7 +472,7 @@ class MainActivity : AppCompatActivity() {
             else->filtered.sortedBy{it.name.lowercase()}
         }
         val ordered=if(ascending)sorted else sorted.reversed()
-        val list=ordered.sortedBy{if(it.kind=="folder")0 else 1}
+        val list=ordered.sortedBy{if(it.kind=="folder")0 else 1};visibleEntries=list
         val recycler=RecyclerView(this).apply {
             layoutManager=if(grid) GridLayoutManager(this@MainActivity,4) else LinearLayoutManager(this@MainActivity)
             isNestedScrollingEnabled=false
@@ -480,7 +498,7 @@ class MainActivity : AppCompatActivity() {
         setPadding(dp(9),dp(9),dp(9),dp(9))
     }
     private var settingsOpen=false
-    override fun onBackPressed(){if(settingsOpen){settingsOpen=false;render()}else if(globalSearch){switch(3)}else if(folders.isNotEmpty()){folders.removeAt(folders.lastIndex);if(folders.isEmpty())tab=folderOrigin;query="";loadRootFiles();render()}else super.onBackPressed()}
+    override fun onBackPressed(){if(selecting){cancelSelection()}else if(settingsOpen){settingsOpen=false;render()}else if(globalSearch){switch(3)}else if(folders.isNotEmpty()){folders.removeAt(folders.lastIndex);if(folders.isEmpty())tab=folderOrigin;query="";loadRootFiles();render()}else super.onBackPressed()}
     private fun scrollingHeader(scroll:ScrollView,content:LinearLayout,label:String,icon:Int,description:String,expanded:Float,action:()->Unit){
         val header=FrameLayout(this)
         content.addView(header,LinearLayout.LayoutParams(-1,dp(192)))
@@ -603,7 +621,7 @@ class MainActivity : AppCompatActivity() {
         val pageTitle=if(globalSearch)"Ricerca" else if(tab==0)"Drive" else if(tab==3)folders.lastOrNull()?.name ?: "I miei file" else tabs[tab]
         val scroll=ScrollView(this).apply{isFillViewport=true}
         val content=col()
-        scrollingHeader(scroll,content,pageTitle,if(folders.isEmpty())R.drawable.ic_nav_menu else R.drawable.ic_nav_back,if(folders.isEmpty())"Apri menu" else "Indietro",42f){if(folders.isEmpty())sideMenu() else onBackPressed()}
+        if(selecting){content.addView(row().apply{setPadding(dp(16),dp(12),dp(16),dp(12));addView(col().apply{gravity=Gravity.CENTER;addView(txt(if(visibleEntries.isNotEmpty() && selected.containsAll(visibleEntries))"✓" else "○",25f,true,accent));addView(txt("Tutto",12f));setOnClickListener{if(selected.containsAll(visibleEntries))selected.clear() else selected.addAll(visibleEntries);render()}},LinearLayout.LayoutParams(dp(56),dp(60)));addView(txt(if(selected.size==1)"1 selezionato" else "${selected.size} selezionati",23f,true),LinearLayout.LayoutParams(0,-2,1f));addView(button("Annulla"){cancelSelection()})})}else scrollingHeader(scroll,content,pageTitle,if(folders.isEmpty())R.drawable.ic_nav_menu else R.drawable.ic_nav_back,if(folders.isEmpty())"Apri menu" else "Indietro",42f){if(folders.isEmpty())sideMenu() else onBackPressed()}
         val body=col().apply{setPadding(dp(16),0,dp(16),dp(16))}
         content.addView(body)
         val spacer=View(this)
@@ -616,6 +634,7 @@ class MainActivity : AppCompatActivity() {
             val extra=(scroll.height+minimumScroll-naturalHeight).coerceAtLeast(dp(148))
             if(spacer.layoutParams.height!=extra)spacer.layoutParams=LinearLayout.LayoutParams(-1,extra)
         }
+        if(tab==0)visibleEntries=if(demo)emptyList() else realEntries
         if(demo)body.addView(txt("ANTEPRIMA · DATI DIMOSTRATIVI",12f,true,accent))
         if(tab==0){
             section(body,"Recenti")
@@ -643,8 +662,8 @@ class MainActivity : AppCompatActivity() {
             contentDescription="Carica file"
             setOnClickListener{sheet("Nuovo",listOf("Cartella","Carica file","Scansiona")){notice()}}
         }
-        root.addView(fab,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.BOTTOM or Gravity.RIGHT).apply{rightMargin=dp(20);bottomMargin=dp(92)})
-        run {
+        if(!selecting)root.addView(fab,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.BOTTOM or Gravity.RIGHT).apply{rightMargin=dp(20);bottomMargin=dp(92)})
+        if(selecting){root.addView(selectionBar(),FrameLayout.LayoutParams(-1,dp(64),Gravity.BOTTOM).apply{setMargins(dp(24),0,dp(24),dp(16))})}else run {
             val search=row().apply{
                 gravity=Gravity.CENTER_VERTICAL
                 background=shape(if(dark)0xe6333333.toInt() else 0xe6e6e6e6.toInt(),32)

@@ -86,28 +86,40 @@ class MainActivity : AppCompatActivity() {
         imageTintList=android.content.res.ColorStateList.valueOf(tint)
         scaleType=ImageView.ScaleType.CENTER
     }
+    private var settingsOpen=false
+    override fun onBackPressed(){if(settingsOpen){settingsOpen=false;render()}else super.onBackPressed()}
     private fun settings(){
+        settingsOpen=true
         val prefs=getSharedPreferences("drive_settings",MODE_PRIVATE)
         val modes=arrayOf("Solo Wi-Fi","Solo dati mobili","Wi-Fi e dati mobili")
-        val selected=prefs.getInt("sync_network",0).coerceIn(0,2)
-        val p=panel()
-        p.addView(txt("Account",18f,true))
-        p.addView(button("Account Google"){notice()}.apply{gravity=Gravity.START})
-        p.addView(txt("Sincronizzazione",18f,true).apply{setPadding(0,dp(20),0,dp(8))})
-        p.addView(txt("Rete utilizzata per sincronizzare i file",14f,false,muted))
-        val group=RadioGroup(this)
-        modes.forEachIndexed{i,label->
-            group.addView(androidx.appcompat.widget.AppCompatRadioButton(this).apply{
-                id=View.generateViewId()
-                text=label
-                setTextColor(ink)
-                setPadding(0,dp(8),0,dp(8))
-                isChecked=i==selected
-                setOnClickListener{prefs.edit().putInt("sync_network",i).apply()}
-            })
+        val root=col().apply{setBackgroundColor(if(dark)Color.BLACK else 0xfff5f5f5.toInt())}
+        root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
+        val top=row()
+        top.addView(button("‹"){settingsOpen=false;render()}.apply{textSize=36f;setTextColor(ink)},LinearLayout.LayoutParams(dp(56),dp(64)))
+        top.addView(txt("Impostazioni Drive",24f,true),LinearLayout.LayoutParams(0,dp(64),1f))
+        root.addView(top)
+        val scroll=ScrollView(this)
+        val body=col().apply{setPadding(dp(12),dp(16),dp(12),dp(24))}
+        scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        fun heading(label:String){body.addView(txt(label,16f,true,muted).apply{setPadding(dp(20),dp(20),0,dp(10))})}
+        fun group()=col().apply{background=shape(if(dark)0xff191919.toInt() else Color.WHITE,28);setPadding(dp(20),0,dp(20),0)}
+        fun line(p:LinearLayout){p.addView(View(this).apply{setBackgroundColor(if(dark)0xff383838.toInt() else 0xffdddddd.toInt())},LinearLayout.LayoutParams(-1,dp(1)))}
+        fun item(p:LinearLayout,label:String,detail:String?=null,action:()->Unit){
+            p.addView(col().apply{setPadding(0,dp(18),0,dp(18));addView(txt(label,20f));if(detail!=null)addView(txt(detail,15f,false,accent));setOnClickListener{action()}})
         }
-        p.addView(group)
-        AlertDialog.Builder(this@MainActivity).setTitle("Impostazioni").setView(p).setPositiveButton("Chiudi",null).show()
+        heading("Sincronizza")
+        val sync=group()
+        item(sync,"Account Google","Nessun account collegato"){notice()}
+        line(sync)
+        item(sync,"Sincronizza usando",modes[prefs.getInt("sync_network",0).coerceIn(0,2)]){
+            AlertDialog.Builder(this).setTitle("Sincronizza usando").setSingleChoiceItems(modes,prefs.getInt("sync_network",0)){d,i->prefs.edit().putInt("sync_network",i).apply();d.dismiss();settings()}.setNegativeButton("Annulla",null).show()
+        }
+        body.addView(sync)
+        heading("Informazioni")
+        val info=group()
+        item(info,"Informazioni su Drive"){AlertDialog.Builder(this).setTitle("Drive").setMessage("Versione di anteprima").setPositiveButton("OK",null).show()}
+        body.addView(info)
+        setContentView(root)
     }
     private fun sideMenu(){
         val d=android.app.Dialog(this)
@@ -142,6 +154,7 @@ class MainActivity : AppCompatActivity() {
         d.window?.setLayout((resources.displayMetrics.widthPixels*0.84f).toInt(),-1)
     }
     private fun render(){
+        settingsOpen=false
         window.statusBarColor=bg;window.navigationBarColor=bg
         window.decorView.systemUiVisibility=if(dark)0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val root=col().apply{setBackgroundColor(bg);isFocusableInTouchMode=true;requestFocus()}

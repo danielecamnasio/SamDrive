@@ -163,7 +163,7 @@ class MainActivity : AppCompatActivity() {
         }
         val p=col().apply{
             id=12345
-            background=shape(if(dark)0xff383838.toInt() else 0xffededed.toInt(),28)
+            background=shape(if(dark)0xff383838.toInt() else 0xffededed.toInt(),18)
             setPadding(dp(16),dp(16),dp(16),dp(24))
         }
         val header=row().apply{gravity=Gravity.END}
@@ -186,12 +186,15 @@ class MainActivity : AppCompatActivity() {
             addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0.55f)
             setGravity(Gravity.LEFT or Gravity.TOP)
+            attributes=attributes.apply{y=dp(8)}
             setWindowAnimations(0)
         }
         d.show()
         p.translationX=-resources.displayMetrics.widthPixels.toFloat()*0.84f
         p.animate().translationX(0f).setDuration(240).start()
-        d.window?.setLayout((resources.displayMetrics.widthPixels*0.84f).toInt(),-1)
+        val bounds=windowManager.currentWindowMetrics.bounds
+        val bars=windowManager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars())
+        d.window?.setLayout((resources.displayMetrics.widthPixels*0.84f).toInt(),(bounds.height()-bars.top-bars.bottom-dp(40)).coerceAtLeast(dp(240)))
     }
     private fun render(){
         settingsOpen=false

@@ -185,8 +185,8 @@ class MainActivity : AppCompatActivity() {
             setBackgroundDrawableResource(android.R.color.transparent)
             addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0.55f)
-            setGravity(Gravity.LEFT or Gravity.TOP)
-            attributes=attributes.apply{y=dp(8)}
+            setGravity(Gravity.LEFT or Gravity.CENTER_VERTICAL)
+            attributes=attributes.apply{x=dp(8);y=0}
             setWindowAnimations(0)
         }
         d.show()
@@ -194,7 +194,7 @@ class MainActivity : AppCompatActivity() {
         p.animate().translationX(0f).setDuration(240).start()
         val bounds=windowManager.currentWindowMetrics.bounds
         val bars=windowManager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars())
-        d.window?.setLayout((resources.displayMetrics.widthPixels*0.84f).toInt(),(bounds.height()-bars.top-bars.bottom-dp(40)).coerceAtLeast(dp(240)))
+        d.window?.setLayout((resources.displayMetrics.widthPixels*0.84f).toInt(),(bounds.height()-bars.top-bars.bottom-dp(16)).coerceAtLeast(dp(240)))
     }
     private fun render(){
         settingsOpen=false

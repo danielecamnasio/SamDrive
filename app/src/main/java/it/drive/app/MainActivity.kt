@@ -84,7 +84,8 @@ class MainActivity : AppCompatActivity() {
     private fun navIcon(res:Int,tint:Int)=androidx.appcompat.widget.AppCompatImageView(this).apply{
         setImageResource(res)
         imageTintList=android.content.res.ColorStateList.valueOf(tint)
-        scaleType=ImageView.ScaleType.CENTER
+        scaleType=ImageView.ScaleType.FIT_CENTER
+        setPadding(dp(9),dp(9),dp(9),dp(9))
     }
     private var settingsOpen=false
     override fun onBackPressed(){if(settingsOpen){settingsOpen=false;render()}else super.onBackPressed()}
@@ -122,8 +123,18 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
     }
     private fun sideMenu(){
-        val d=android.app.Dialog(this)
+        val d=object:android.app.Dialog(this){
+            var closing=false
+            override fun dismiss(){
+                if(closing)return
+                val panel=findViewById<View>(12345)
+                if(panel==null){super.dismiss();return}
+                closing=true
+                panel.animate().translationX(-panel.width.toFloat()).setDuration(220).withEndAction{super.dismiss()}.start()
+            }
+        }
         val p=col().apply{
+            id=12345
             background=shape(if(dark)0xff383838.toInt() else 0xffededed.toInt(),28)
             setPadding(dp(16),dp(16),dp(16),dp(24))
         }
@@ -146,7 +157,8 @@ class MainActivity : AppCompatActivity() {
             setBackgroundDrawableResource(android.R.color.transparent)
             addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0.55f)
-            setGravity(Gravity.START or Gravity.TOP)
+            setGravity(Gravity.LEFT or Gravity.TOP)
+            setWindowAnimations(0)
         }
         d.show()
         p.translationX=-resources.displayMetrics.widthPixels.toFloat()*0.84f
@@ -169,7 +181,7 @@ class MainActivity : AppCompatActivity() {
         if(tab==0){
             section(body,"Recenti")
             if(demo){val h=HorizontalScrollView(this);val r=row();listOf(Entry("Tramonto.jpg","Oggi, 09:41","doc"),Entry("Relazione.pdf","Ieri, 17:20","pdf"),Entry("Progetto.docx","Ieri, 16:03","doc")).forEach{e->r.addView(entry(e,true).apply{background=shape(card,20)},LinearLayout.LayoutParams(dp(150),-2).apply{setMargins(0,0,dp(8),0)})};h.addView(r);body.addView(h)}else empty(body)
-            section(body,"Accesso rapido");val quick=row();listOf("▰\nI miei file","☆\nSpeciali","♧\nCondivisi","▱\nCestino").forEachIndexed{i,s->quick.addView(button(s){when(i){0->switch(3);1->switch(1);2->switch(2);else->notice()}}.apply{background=shape(card,18);textSize=13f;setPadding(0,dp(14),0,dp(14))},LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(3),0,dp(3),0)})};body.addView(quick)
+            section(body,"Accesso rapido");val quick=row();listOf("I miei file","Speciali","Condivisi","Cestino").forEachIndexed{i,s->quick.addView(col().apply{gravity=Gravity.CENTER;background=shape(card,18);setPadding(0,dp(8),0,dp(12));addView(navIcon(listOf(R.drawable.ic_nav_folder,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_trash)[i],ink),LinearLayout.LayoutParams(dp(42),dp(42)));addView(txt(s,13f,true).apply{gravity=Gravity.CENTER});setOnClickListener{when(i){0->switch(3);1->switch(1);2->switch(2);else->notice()}}},LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(3),0,dp(3),0)})};body.addView(quick)
             section(body,"Archiviazione");val p=panel();p.addView(txt(if(demo)"12,4 GB di 100 GB utilizzati" else "Spazio non disponibile",15f,true));p.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=if(demo)12 else 0;progressTintList=android.content.res.ColorStateList.valueOf(accent)});body.addView(p)
         }else{
             val controls=row();controls.addView(txt(if(query.isEmpty())"Nome ↑" else "Ricerca: "+query,14f,false,muted),LinearLayout.LayoutParams(0,-2,1f));controls.addView(button(if(grid)"☰" else "▦"){grid=!grid;render()}.apply{contentDescription="Cambia visualizzazione"});body.addView(controls)
@@ -189,22 +201,7 @@ class MainActivity : AppCompatActivity() {
             },LinearLayout.LayoutParams(dp(44),dp(44)))
         }
         root.addView(fab)
-        val nav=row().apply {
-            setPadding(dp(8),dp(4),dp(8),dp(8))
-            val drawables=listOf(R.drawable.ic_nav_home,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_folder)
-            tabs.forEachIndexed { i,label ->
-                val item=col().apply {
-                    gravity=Gravity.CENTER
-                    val tint=if(tab==i)accent else ink
-                    addView(navIcon(drawables[i],tint),LinearLayout.LayoutParams(dp(40),dp(32)))
-                    addView(txt(label,12f,tab==i,tint).apply{gravity=Gravity.CENTER})
-                    contentDescription=label
-                    setOnClickListener{switch(i)}
-                }
-                addView(item,LinearLayout.LayoutParams(0,dp(56),1f))
-            }
-        }
-        if(tab==0){
+        run {
             val search=row().apply{
                 gravity=Gravity.CENTER_VERTICAL
                 background=shape(if(dark)0xff333333.toInt() else 0xffe6e6e6.toInt(),32)
@@ -225,9 +222,8 @@ class MainActivity : AppCompatActivity() {
                 },LinearLayout.LayoutParams(0,-1,1f))
 
             }
-            root.addView(search,LinearLayout.LayoutParams(-1,dp(56)).apply{setMargins(dp(56),dp(4),dp(56),dp(8))})
+            root.addView(search,LinearLayout.LayoutParams(-1,dp(56)).apply{setMargins(dp(16),dp(4),dp(16),dp(8))})
         }
-        root.addView(nav,LinearLayout.LayoutParams(-1,-2))
         setContentView(root)
         
         scroll.setOnScrollChangeListener { _,_,y,_,_ ->

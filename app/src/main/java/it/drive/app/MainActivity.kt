@@ -63,7 +63,15 @@ class MainActivity : AppCompatActivity() {
                 })
             }else p.addView(button(s){d.dismiss();callback(i)}.apply{gravity=Gravity.START;setTextColor(if(s=="Elimina")0xffe34a50.toInt() else ink)})
         }
-        d.setContentView(p);d.show()
+        if(title=="Nuovo"){
+            p.background=shape(if(dark)0xe6333333.toInt() else 0xe6e6e6e6.toInt(),24)
+            val wrapper=FrameLayout(this)
+            wrapper.addView(p,FrameLayout.LayoutParams(-1,-2).apply{setMargins(dp(12),0,dp(12),dp(12))})
+            d.setContentView(wrapper)
+            d.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        }else d.setContentView(p)
+        d.show()
+        if(title=="Nuovo")d.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         d.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.setBackgroundColor(Color.TRANSPARENT)
         d.window?.setBackgroundDrawableResource(android.R.color.transparent)
         d.window?.navigationBarColor=Color.TRANSPARENT

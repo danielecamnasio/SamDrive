@@ -8,6 +8,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.GridLayoutManager
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.floatingactionbutton.FloatingActionButton
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import androidx.appcompat.widget.Toolbar
 import android.os.Bundle
 import android.content.res.Configuration
 import android.graphics.Color
@@ -111,7 +113,24 @@ class MainActivity : AppCompatActivity() {
             },LinearLayout.LayoutParams(dp(60),dp(60)))
         }
         root.addView(fab)
-        val nav=row().apply{setPadding(dp(8),dp(4),dp(8),dp(8))}
-        tabs.forEachIndexed{i,s->val item=col().apply{gravity=Gravity.CENTER;isFocusable=true;contentDescription=s;setOnClickListener{switch(i)}};item.addView(txt(icons[i],26f,true,if(tab==i)accent else ink).apply{gravity=Gravity.CENTER;if(tab==i)background=shape(if(dark)0xff3d2c55.toInt() else 0xffeaddff.toInt(),22)},LinearLayout.LayoutParams(dp(60),dp(38)));item.addView(txt(s,12f,tab==i,if(tab==i)accent else ink));nav.addView(item,LinearLayout.LayoutParams(0,-2,1f))};root.addView(nav);setContentView(root)
+        val nav=BottomNavigationView(this).apply {
+            setBackgroundColor(bg)
+            val colors=android.content.res.ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),
+                intArrayOf(accent,muted))
+            itemIconTintList=colors
+            itemTextColor=colors
+            val drawables=listOf(android.R.drawable.ic_menu_view,android.R.drawable.btn_star_big_off,android.R.drawable.ic_menu_share,android.R.drawable.ic_menu_agenda)
+            tabs.forEachIndexed { i,label -> menu.add(0,i+1,i,label).setIcon(drawables[i]) }
+            selectedItemId=tab+1
+            setOnItemSelectedListener { item -> if(tab!=item.itemId-1) switch(item.itemId-1); true }
+        }
+        root.addView(nav,LinearLayout.LayoutParams(-1,-2))
+        setContentView(root)
+        val heading=top.getChildAt(0) as AppCompatTextView
+        scroll.setOnScrollChangeListener { _,_,y,_,_ ->
+            val fraction=(y.toFloat()/dp(100)).coerceIn(0f,1f)
+            heading.textSize=32f-12f*fraction
+        }
     }
 }

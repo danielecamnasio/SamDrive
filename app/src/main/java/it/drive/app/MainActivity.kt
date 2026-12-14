@@ -96,12 +96,28 @@ class MainActivity : AppCompatActivity() {
         val root=col().apply{setBackgroundColor(if(dark)Color.BLACK else 0xfff5f5f5.toInt())}
         root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
         val top=row()
-        top.addView(button("‹"){settingsOpen=false;render()}.apply{textSize=36f;setTextColor(ink)},LinearLayout.LayoutParams(dp(56),dp(64)))
-        top.addView(txt("Impostazioni Drive",24f,true),LinearLayout.LayoutParams(0,dp(64),1f))
+        top.addView(navIcon(R.drawable.ic_nav_back,ink).apply{contentDescription="Indietro";setOnClickListener{settingsOpen=false;render()}},LinearLayout.LayoutParams(dp(56),dp(56)))
+        val smallTitle=txt("Impostazioni Drive",24f,true).apply{alpha=0f}
+        top.addView(smallTitle,LinearLayout.LayoutParams(0,dp(56),1f))
         root.addView(top)
-        val scroll=ScrollView(this)
+        val scroll=ScrollView(this).apply{isFillViewport=true}
+        val content=col()
+        val largeTitle=txt("Impostazioni Drive",36f,true).apply{gravity=Gravity.CENTER;setPadding(dp(16),0,dp(16),0)}
+        content.addView(largeTitle,LinearLayout.LayoutParams(-1,dp(180)))
         val body=col().apply{setPadding(dp(12),dp(16),dp(12),dp(24))}
-        scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        content.addView(body)
+        val spacer=View(this)
+        content.addView(spacer,LinearLayout.LayoutParams(-1,0))
+        scroll.addView(content)
+        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        scroll.setOnScrollChangeListener{_,_,y,_,_->
+            val fraction=(y.toFloat()/dp(180)).coerceIn(0f,1f)
+            largeTitle.alpha=1f-fraction
+            largeTitle.scaleX=1f-0.25f*fraction
+            largeTitle.scaleY=1f-0.25f*fraction
+            smallTitle.alpha=fraction
+        }
+        scroll.post{val extra=(scroll.height+dp(180)-content.height).coerceAtLeast(0);spacer.layoutParams=LinearLayout.LayoutParams(-1,extra)}
         fun heading(label:String){body.addView(txt(label,16f,true,muted).apply{setPadding(dp(20),dp(20),0,dp(10))})}
         fun group()=col().apply{background=shape(if(dark)0xff191919.toInt() else Color.WHITE,28);setPadding(dp(20),0,dp(20),0)}
         fun line(p:LinearLayout){p.addView(View(this).apply{setBackgroundColor(if(dark)0xff383838.toInt() else 0xffdddddd.toInt())},LinearLayout.LayoutParams(-1,dp(1)))}

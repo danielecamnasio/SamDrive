@@ -25,11 +25,15 @@ class MainActivity : AppCompatActivity() {
     private var accountLabel:String?=null
     private var connecting=false
     private val authorization by lazy { com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this) }
+    private fun authorizationError(e:Exception):String {
+        val status=(e as? com.google.android.gms.common.api.ApiException)?.statusCode
+        return if(status!=null) "Autorizzazione Google non riuscita (codice $status: "+com.google.android.gms.common.api.CommonStatusCodes.getStatusCodeString(status)+")." else "Autorizzazione Google non riuscita ("+e.javaClass.simpleName+")."
+    }
     private val authorizationLauncher=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()){ result ->
-        if(result.resultCode==RESULT_OK && result.data!=null){
+        if(result.data!=null){
             try { acceptAuthorization(authorization.getAuthorizationResultFromIntent(result.data)) }
-            catch(e:Exception){ connectionError("Autorizzazione Google non riuscita.") }
-        }else connectionError("Autorizzazione annullata.")
+            catch(e:Exception){ connectionError(authorizationError(e)+" Esito Android: "+result.resultCode) }
+        }else connectionError("Google non ha restituito dati di autorizzazione. Esito Android: "+result.resultCode+". Verifica che l’account sia incluso negli utenti di test OAuth.")
     }
     private fun connectGoogle(){
         if(connecting)return
@@ -43,7 +47,7 @@ class MainActivity : AppCompatActivity() {
                 if(pending!=null) authorizationLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(pending.intentSender).build())
                 else connectionError("Autorizzazione Google non disponibile.")
             }else acceptAuthorization(result)
-        }.addOnFailureListener(this){connectionError("Impossibile autorizzare Google Drive. Verifica account e connessione.")}
+        }.addOnFailureListener(this){connectionError(authorizationError(it))}
     }
     private fun connectionError(message:String){
         connecting=false

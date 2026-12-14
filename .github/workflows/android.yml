@@ -49,6 +49,13 @@ jobs:
           test -n "$KEY_ALIAS"
           test -n "$KEY_PASSWORD"
           gradle --no-daemon :app:assembleDebug
+      - name: Verify APK OAuth signing certificate
+        run: |
+          APK="$(find app/build/outputs/apk/debug -name '*.apk' | head -1)"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/samdrive-cert.txt
+          grep -i 'SHA-1 digest: 167a83b27d97db184bc333a38e6be9b0ef2ca453' /tmp/samdrive-cert.txt
       - name: Remove signing keystore
         if: always()
         run: rm -f samdrive.jks

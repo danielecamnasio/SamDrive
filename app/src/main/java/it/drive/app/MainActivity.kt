@@ -81,6 +81,36 @@ class MainActivity : AppCompatActivity() {
         body.addView(recycler,LinearLayout.LayoutParams(-1,-2))
 
     }
+    private fun sideMenu(){
+        val d=android.app.Dialog(this)
+        val p=col().apply{
+            background=shape(if(dark)0xff383838.toInt() else 0xffededed.toInt(),28)
+            setPadding(dp(16),dp(16),dp(16),dp(24))
+        }
+        val header=row().apply{gravity=Gravity.END}
+        header.addView(button("⚙"){d.dismiss();notice()}.apply{setTextColor(muted);contentDescription="Impostazioni"})
+        p.addView(header)
+        val entries=listOf("⌂" to "Home","☆" to "Speciali","♧" to "Condivisi","▱" to "I miei file","♲" to "Cestino","◉" to "Account Google","" to if(demo)"Esci dall’anteprima" else "Anteprima dimostrativa")
+        entries.forEachIndexed{i,(symbol,label)->
+            val item=row().apply{
+                setPadding(dp(14),0,dp(12),0)
+                if(i==tab)background=shape(if(dark)0xff505050.toInt() else 0xffd5d5d5.toInt(),12)
+                addView(txt(symbol,25f,false,ink),LinearLayout.LayoutParams(dp(42),dp(56)))
+                addView(txt(label,19f,i==tab,ink),LinearLayout.LayoutParams(0,dp(56),1f))
+                setOnClickListener{d.dismiss();when(i){0,1,2,3->switch(i);6->{demo=!demo;render()};else->notice()}}
+            }
+            p.addView(item)
+        }
+        d.setContentView(p)
+        d.window?.apply{
+            setBackgroundDrawableResource(android.R.color.transparent)
+            addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.55f)
+            setGravity(Gravity.START or Gravity.CENTER_VERTICAL)
+        }
+        d.show()
+        d.window?.setLayout((resources.displayMetrics.widthPixels*0.84f).toInt(),-2)
+    }
     private fun render(){
         window.statusBarColor=bg;window.navigationBarColor=bg
         window.decorView.systemUiVisibility=if(dark)0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
@@ -89,7 +119,7 @@ class MainActivity : AppCompatActivity() {
         val top=row().apply{setPadding(dp(16),dp(12),dp(8),0)}
         top.addView(txt(if(tab==0)"Drive" else if(tab==3)"I miei file" else tabs[tab],32f,true),LinearLayout.LayoutParams(0,dp(72),1f))
         top.addView(button("⌕"){val input=AppCompatEditText(this).apply{hint="Cerca file";setText(query)};AlertDialog.Builder(this).setTitle("Cerca").setView(input).setPositiveButton("Cerca"){_,_->query=input.text.toString();if(tab==0)tab=3;render()}.setNegativeButton("Annulla",null).show()}.apply{contentDescription="Cerca"})
-        top.addView(button("⋮"){sheet("Drive",listOf("Account Google",if(demo)"Esci dall’anteprima" else "Anteprima dimostrativa","Cestino","Impostazioni")){i->if(i==1){demo=!demo;render()}else notice()}});root.addView(top)
+        top.addView(button("☰"){sideMenu()}.apply{contentDescription="Apri menu";setTextColor(ink)});root.addView(top)
         val scroll=ScrollView(this);val body=col().apply{setPadding(dp(16),0,dp(16),dp(16))};scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         if(demo)body.addView(txt("ANTEPRIMA · DATI DIMOSTRATIVI",12f,true,accent))
         if(tab==0){

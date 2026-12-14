@@ -81,6 +81,11 @@ class MainActivity : AppCompatActivity() {
         body.addView(recycler,LinearLayout.LayoutParams(-1,-2))
 
     }
+    private fun navIcon(res:Int,tint:Int)=androidx.appcompat.widget.AppCompatImageView(this).apply{
+        setImageResource(res)
+        imageTintList=android.content.res.ColorStateList.valueOf(tint)
+        scaleType=ImageView.ScaleType.CENTER
+    }
     private fun sideMenu(){
         val d=android.app.Dialog(this)
         val p=col().apply{
@@ -88,14 +93,14 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16),dp(16),dp(16),dp(24))
         }
         val header=row().apply{gravity=Gravity.END}
-        header.addView(button("⚙"){d.dismiss();notice()}.apply{setTextColor(muted);contentDescription="Impostazioni"})
+        header.addView(navIcon(R.drawable.ic_nav_settings,muted).apply{contentDescription="Impostazioni";setOnClickListener{d.dismiss();notice()}},LinearLayout.LayoutParams(dp(48),dp(48)))
         p.addView(header)
         val entries=listOf("⌂" to "Home","☆" to "Speciali","♧" to "Condivisi","▱" to "I miei file","♲" to "Cestino","◉" to "Account Google","" to if(demo)"Esci dall’anteprima" else "Anteprima dimostrativa")
         entries.forEachIndexed{i,(symbol,label)->
             val item=row().apply{
                 setPadding(dp(14),0,dp(12),0)
                 if(i==tab)background=shape(if(dark)0xff505050.toInt() else 0xffd5d5d5.toInt(),12)
-                addView(txt(symbol,25f,false,ink),LinearLayout.LayoutParams(dp(42),dp(56)))
+                addView(navIcon(listOf(R.drawable.ic_nav_home,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_folder,R.drawable.ic_nav_trash,R.drawable.ic_nav_account,R.drawable.ic_nav_preview)[i],ink),LinearLayout.LayoutParams(dp(42),dp(56)))
                 addView(txt(label,19f,i==tab,ink),LinearLayout.LayoutParams(0,dp(56),1f))
                 setOnClickListener{d.dismiss();when(i){0,1,2,3->switch(i);6->{demo=!demo;render()};else->notice()}}
             }
@@ -119,7 +124,7 @@ class MainActivity : AppCompatActivity() {
         val top=row().apply{setPadding(dp(16),dp(12),dp(8),0)}
         top.addView(txt(if(tab==0)"Drive" else if(tab==3)"I miei file" else tabs[tab],32f,true),LinearLayout.LayoutParams(0,dp(72),1f))
         top.addView(button("⌕"){val input=AppCompatEditText(this).apply{hint="Cerca file";setText(query)};AlertDialog.Builder(this).setTitle("Cerca").setView(input).setPositiveButton("Cerca"){_,_->query=input.text.toString();if(tab==0)tab=3;render()}.setNegativeButton("Annulla",null).show()}.apply{contentDescription="Cerca"})
-        top.addView(button("☰"){sideMenu()}.apply{contentDescription="Apri menu";setTextColor(ink)});root.addView(top)
+        top.addView(navIcon(R.drawable.ic_nav_menu,ink).apply{contentDescription="Apri menu";setOnClickListener{sideMenu()}},LinearLayout.LayoutParams(dp(48),dp(48)));root.addView(top)
         val scroll=ScrollView(this);val body=col().apply{setPadding(dp(16),0,dp(16),dp(16))};scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         if(demo)body.addView(txt("ANTEPRIMA · DATI DIMOSTRATIVI",12f,true,accent))
         if(tab==0){
@@ -150,7 +155,7 @@ class MainActivity : AppCompatActivity() {
                 intArrayOf(accent,muted))
             itemIconTintList=colors
             itemTextColor=colors
-            val drawables=listOf(android.R.drawable.ic_menu_view,android.R.drawable.btn_star_big_off,android.R.drawable.ic_menu_share,android.R.drawable.ic_menu_agenda)
+            val drawables=listOf(R.drawable.ic_nav_home,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_folder)
             tabs.forEachIndexed { i,label -> menu.add(0,i+1,i,label).setIcon(drawables[i]) }
             selectedItemId=tab+1
             setOnItemSelectedListener { item -> if(tab!=item.itemId-1) switch(item.itemId-1); true }

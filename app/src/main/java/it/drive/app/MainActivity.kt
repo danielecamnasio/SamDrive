@@ -25,6 +25,50 @@ class MainActivity : AppCompatActivity() {
     private var accountLabel:String?=null
     private var connecting=false
     private var restoringSession=false
+    private var tokenCheckedAt=0L
+    private var retryUnauthorized=false
+    private val refreshHandler=android.os.Handler(android.os.Looper.getMainLooper())
+    private val refreshTask=Runnable { refreshSessionIfNeeded() }
+    private fun scheduleRefresh(delay:Long=45*60*1000L){
+        refreshHandler.removeCallbacks(refreshTask)
+        refreshHandler.postDelayed(refreshTask,delay)
+    }
+    private fun refreshSessionIfNeeded(){
+        if(connecting || isFinishing || isDestroyed)return
+        val email=sessionPrefs.getString("account_email",null) ?: return
+        if(accessToken!=null && android.os.SystemClock.elapsedRealtime()-tokenCheckedAt<45*60*1000L){
+            scheduleRefresh((45*60*1000L-(android.os.SystemClock.elapsedRealtime()-tokenCheckedAt)).coerceAtLeast(1000L))
+            return
+        }
+        restoringSession=true
+        retryUnauthorized=false
+        connectGoogle(email)
+    }
+    override fun onResume(){
+        super.onResume()
+        refreshSessionIfNeeded()
+    }
+    override fun onPause(){
+        refreshHandler.removeCallbacks(refreshTask)
+        super.onPause()
+    }
+    override fun onDestroy(){
+        refreshHandler.removeCallbacks(refreshTask)
+        super.onDestroy()
+    }
+    private class UnauthorizedToken:java.io.IOException()
+    private fun retryExpiredToken(token:String){
+        if(retryUnauthorized){connectionError("Sessione Google scaduta. Ricollega l’account.");return}
+        retryUnauthorized=true
+        accessToken=null
+        accountLabel=null
+        val email=sessionPrefs.getString("account_email",null)
+        val request=com.google.android.gms.auth.api.identity.ClearTokenRequest.builder().setToken(token).build()
+        authorization.clearToken(request).addOnSuccessListener(this){
+            connecting=false
+            connectGoogle(email)
+        }.addOnFailureListener(this){connectionError(authorizationError(it))}
+    }
     private val sessionPrefs by lazy { getSharedPreferences("drive_session",MODE_PRIVATE) }
     private fun restoreSession(){
         val email=sessionPrefs.getString("account_email",null) ?: return
@@ -63,6 +107,8 @@ class MainActivity : AppCompatActivity() {
         connecting=false
         if(restoringSession){
             restoringSession=false
+            accessToken=null;accountLabel=null
+            refreshHandler.removeCallbacks(refreshTask)
             if(!isFinishing && !isDestroyed){if(settingsOpen)settings() else render()}
             return
         }
@@ -78,6 +124,7 @@ class MainActivity : AppCompatActivity() {
                 val label=try{
                     connection.connectTimeout=15000;connection.readTimeout=15000
                     connection.setRequestProperty("Authorization","Bearer "+token)
+                    if(connection.responseCode==401)throw UnauthorizedToken()
                     if(connection.responseCode!=200)throw java.io.IOException("Drive API "+connection.responseCode)
                     val user=org.json.JSONObject(connection.inputStream.bufferedReader().use{it.readText()}).getJSONObject("user")
                     user.optString("emailAddress").also{if(it.isBlank())throw java.io.IOException("Missing account email")}
@@ -89,14 +136,17 @@ class MainActivity : AppCompatActivity() {
                         val wasRestoring=restoringSession
                         accessToken=token;accountLabel=label;connecting=false;restoringSession=false;demo=false
                         sessionPrefs.edit().putString("account_email",label).apply()
+                        tokenCheckedAt=android.os.SystemClock.elapsedRealtime();retryUnauthorized=false;scheduleRefresh()
                         if(settingsOpen)settings() else render()
                         if(!wasRestoring)Toast.makeText(this,"Account Google collegato",Toast.LENGTH_SHORT).show()
                     }
                 }
-            }catch(e:Exception){runOnUiThread{connectionError("Accesso a Google Drive non riuscito. Riprova.")}}
+            }catch(e:UnauthorizedToken){runOnUiThread{if(!isFinishing && !isDestroyed)retryExpiredToken(token)}}catch(e:Exception){runOnUiThread{connectionError("Accesso a Google Drive non riuscito. Riprova.")}}
         }.start()
     }
     private fun accountAction(){
+        if(connecting)return
+        retryUnauthorized=false
         if(accountLabel==null){
             val saved=sessionPrefs.getString("account_email",null)
             if(saved==null){connectGoogle();return}
@@ -107,7 +157,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         AlertDialog.Builder(this).setTitle("Account Google").setMessage(accountLabel)
-            .setPositiveButton("Disconnetti"){_,_->accessToken=null;accountLabel=null;sessionPrefs.edit().remove("account_email").apply();if(settingsOpen)settings() else render()}
+            .setPositiveButton("Disconnetti"){_,_->refreshHandler.removeCallbacks(refreshTask);accessToken=null;accountLabel=null;sessionPrefs.edit().remove("account_email").apply();if(settingsOpen)settings() else render()}
             .setNegativeButton("Annulla",null).show()
     }
     private var tab=0

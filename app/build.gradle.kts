@@ -3,3 +3,19 @@ android { namespace = "it.drive.app"; compileSdk = 37
  defaultConfig { applicationId = "it.drive.app"; minSdk = 31; targetSdk = 35; versionCode = 1; versionName = "0.1.0" }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
+
+dependencies {
+    implementation("sesl.androidx.core:core:1.19.0+1.0.29-sesl9+rev6")
+    implementation("sesl.androidx.appcompat:appcompat:1.8.0+1.0.38-sesl9+rev8")
+    implementation("sesl.androidx.fragment:fragment:1.9.0+1.0.6-sesl9+rev2")
+    implementation("sesl.androidx.recyclerview:recyclerview:1.4.0+1.0.25-sesl9+rev7")
+    implementation("sesl.com.google.android.material:material:1.14.0+1.0.47-sesl9+rev14")
+}
+configurations.implementation {
+    listOf("core", "customview", "coordinatorlayout", "drawerlayout", "viewpager2", "viewpager", "appcompat", "fragment", "preference", "recyclerview", "slidingpanelayout", "swiperefreshlayout").forEach {
+        exclude(group = "androidx.$it", module = it)
+    }
+    exclude(group = "androidx.core", module = "core-ktx")
+    exclude(group = "androidx.fragment", module = "fragment-ktx")
+    exclude(group = "com.google.android.material", module = "material")
+}

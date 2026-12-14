@@ -163,12 +163,13 @@ class MainActivity : AppCompatActivity() {
             gravity=Gravity.END
             setPadding(0,0,dp(20),dp(8))
             addView(FloatingActionButton(this@MainActivity).apply {
-                setImageResource(android.R.drawable.ic_input_add)
+                setImageResource(R.drawable.ic_upload)
+                customSize=dp(44)
                 imageTintList=android.content.res.ColorStateList.valueOf(Color.WHITE)
                 backgroundTintList=android.content.res.ColorStateList.valueOf(0xff7535d8.toInt())
-                contentDescription="Nuovo"
+                contentDescription="Carica file"
                 setOnClickListener { sheet("Nuovo",listOf("Cartella","Carica file","Scansiona")){notice()} }
-            },LinearLayout.LayoutParams(dp(60),dp(60)))
+            },LinearLayout.LayoutParams(dp(48),dp(48)))
         }
         root.addView(fab)
         val nav=BottomNavigationView(this).apply {

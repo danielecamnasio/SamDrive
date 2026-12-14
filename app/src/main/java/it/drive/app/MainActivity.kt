@@ -1,6 +1,13 @@
 package it.drive.app
-import android.app.Activity
-import android.app.Dialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.AppCompatTextView
+import androidx.appcompat.widget.AppCompatEditText
+import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.GridLayoutManager
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.floatingactionbutton.FloatingActionButton
 import android.os.Bundle
 import android.content.res.Configuration
 import android.graphics.Color
@@ -11,7 +18,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.widget.*
 
-class MainActivity : Activity() {
+class MainActivity : AppCompatActivity() {
     private var tab=0
     private var grid=false
     private var demo=false
@@ -30,19 +37,19 @@ class MainActivity : Activity() {
     private fun col()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
     private fun row()=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
     private fun shape(c:Int,r:Int)=GradientDrawable().apply{setColor(c);cornerRadius=dp(r).toFloat()}
-    private fun txt(s:String,z:Float=16f,b:Boolean=false,c:Int=ink)=TextView(this).apply{text=s;textSize=z;setTextColor(c);if(b)typeface=Typeface.create("sans-serif-medium",0);gravity=Gravity.CENTER_VERTICAL}
+    private fun txt(s:String,z:Float=16f,b:Boolean=false,c:Int=ink)=AppCompatTextView(this).apply{text=s;textSize=z;setTextColor(c);if(b)typeface=Typeface.create("sans-serif-medium",0);gravity=Gravity.CENTER_VERTICAL}
     private fun button(s:String,run:()->Unit)=txt(s,16f,true,accent).apply{gravity=Gravity.CENTER;setPadding(dp(14),dp(12),dp(14),dp(12));isFocusable=true;setOnClickListener{run()}}
     private fun section(body:LinearLayout,s:String){body.addView(txt(s,20f,true).apply{setPadding(0,dp(22),0,dp(12))})}
     private fun panel()=col().apply{background=shape(card,24);setPadding(dp(16),dp(12),dp(16),dp(12))}
-    private fun notice(){android.app.AlertDialog.Builder(this).setTitle("Drive").setMessage("La connessione Google Drive non è ancora implementata.").setPositiveButton("OK",null).show()}
+    private fun notice(){AlertDialog.Builder(this).setTitle("Drive").setMessage("La connessione Google Drive non è ancora implementata.").setPositiveButton("OK",null).show()}
     override fun onCreate(state:Bundle?){super.onCreate(state);tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;demo=state?.getBoolean("demo")?:false;render()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putBoolean("demo",demo);super.onSaveInstanceState(out)}
     private fun switch(i:Int){tab=i;query="";render()}
     private fun fileIcon(e:Entry)=txt(when(e.kind){"folder"->"▰";"pdf"->"PDF";"sheet"->"▦";else->"▤"},if(e.kind=="pdf")12f else 25f,true,Color.WHITE).apply{gravity=Gravity.CENTER;background=shape(when(e.kind){"folder"->0xffe6ac25.toInt();"pdf"->0xffe63243.toInt();"sheet"->0xff24985a.toInt();else->0xff3567ee.toInt()},9);layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
     private fun sheet(title:String,options:List<String>,callback:(Int)->Unit){
-        val d=Dialog(this);val p=panel();p.addView(txt("━━━━",16f,false,muted).apply{gravity=Gravity.CENTER});p.addView(txt(title,21f,true).apply{setPadding(dp(12),dp(12),0,dp(12))})
+        val d=BottomSheetDialog(this);val p=panel();p.addView(txt("━━━━",16f,false,muted).apply{gravity=Gravity.CENTER});p.addView(txt(title,21f,true).apply{setPadding(dp(12),dp(12),0,dp(12))})
         options.forEachIndexed{i,s->p.addView(button(s){d.dismiss();callback(i)}.apply{gravity=Gravity.START;setTextColor(if(s=="Elimina")0xffe34a50.toInt() else ink)})}
-        d.setContentView(p);d.window?.apply{setBackgroundDrawableResource(android.R.color.transparent);setGravity(Gravity.BOTTOM);setLayout(-1,-2)};d.show();d.window?.setLayout(-1,-2)
+        d.setContentView(p);d.show()
     }
     private fun fileMenu(e:Entry)=sheet(e.name,listOf("Condividi","Gestisci accesso","Aggiungi a Speciali","Rendi disponibile offline","Rinomina","Sposta","Copia","Elimina")){notice()}
     private fun entry(e:Entry,compact:Boolean=false):LinearLayout{
@@ -51,9 +58,26 @@ class MainActivity : Activity() {
         r.addView(t,if(compact)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f));r.addView(button("⋮"){fileMenu(e)});r.setOnClickListener{fileMenu(e)};return r
     }
     private fun empty(body:LinearLayout){val p=panel();p.addView(txt("Nessun account collegato",19f,true));p.addView(txt("Accedi a Google Drive per visualizzare i tuoi file.",14f,false,muted));p.addView(button("Collega account Google"){notice()});p.addView(button("Visualizza anteprima dimostrativa"){demo=true;render()});body.addView(p)}
+    private class EntryHolder(val frame:LinearLayout):RecyclerView.ViewHolder(frame)
     private fun files(body:LinearLayout,items:List<Entry>){
         val list=items.filter{it.name.contains(query,true)}
-        if(grid){list.chunked(2).forEach{pair->val r=row();pair.forEach{e->r.addView(entry(e,true).apply{background=shape(card,20)},LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(4),dp(4),dp(4),dp(4))})};if(pair.size==1)r.addView(View(this),LinearLayout.LayoutParams(0,1,1f));body.addView(r)}}else{val p=panel();list.forEach{p.addView(entry(it))};body.addView(p)}
+        val recycler=RecyclerView(this).apply {
+            layoutManager=if(grid) GridLayoutManager(this@MainActivity,2) else LinearLayoutManager(this@MainActivity)
+            isNestedScrollingEnabled=false
+            adapter=object:RecyclerView.Adapter<EntryHolder>() {
+                override fun getItemCount()=list.size
+                override fun onCreateViewHolder(parent:android.view.ViewGroup,viewType:Int):EntryHolder {
+                    val frame=col().apply { layoutParams=RecyclerView.LayoutParams(-1,-2) }
+                    return EntryHolder(frame)
+                }
+                override fun onBindViewHolder(holder:EntryHolder,position:Int) {
+                    holder.frame.removeAllViews()
+                    holder.frame.addView(entry(list[position],grid).apply { background=shape(card,if(grid)20 else 12) })
+                }
+            }
+        }
+        body.addView(recycler,LinearLayout.LayoutParams(-1,-2))
+
     }
     private fun render(){
         window.statusBarColor=bg;window.navigationBarColor=bg
@@ -62,7 +86,7 @@ class MainActivity : Activity() {
         if(android.os.Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
         val top=row().apply{setPadding(dp(16),dp(12),dp(8),0)}
         top.addView(txt(if(tab==0)"Drive" else if(tab==3)"I miei file" else tabs[tab],32f,true),LinearLayout.LayoutParams(0,dp(72),1f))
-        top.addView(button("⌕"){val input=EditText(this).apply{hint="Cerca file";setText(query)};android.app.AlertDialog.Builder(this).setTitle("Cerca").setView(input).setPositiveButton("Cerca"){_,_->query=input.text.toString();if(tab==0)tab=3;render()}.setNegativeButton("Annulla",null).show()}.apply{contentDescription="Cerca"})
+        top.addView(button("⌕"){val input=AppCompatEditText(this).apply{hint="Cerca file";setText(query)};AlertDialog.Builder(this).setTitle("Cerca").setView(input).setPositiveButton("Cerca"){_,_->query=input.text.toString();if(tab==0)tab=3;render()}.setNegativeButton("Annulla",null).show()}.apply{contentDescription="Cerca"})
         top.addView(button("⋮"){sheet("Drive",listOf("Account Google",if(demo)"Esci dall’anteprima" else "Anteprima dimostrativa","Cestino","Impostazioni")){i->if(i==1){demo=!demo;render()}else notice()}});root.addView(top)
         val scroll=ScrollView(this);val body=col().apply{setPadding(dp(16),0,dp(16),dp(16))};scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         if(demo)body.addView(txt("ANTEPRIMA · DATI DIMOSTRATIVI",12f,true,accent))

@@ -181,7 +181,6 @@ class MainActivity : AppCompatActivity() {
             addView(FloatingActionButton(this@MainActivity).apply {
                 setImageResource(R.drawable.ic_upload)
                 customSize=dp(44)
-                maxImageSize=dp(24)
                 useCompatPadding=false
                 imageTintList=android.content.res.ColorStateList.valueOf(Color.WHITE)
                 backgroundTintList=android.content.res.ColorStateList.valueOf(0xffa574eb.toInt())

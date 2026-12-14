@@ -101,35 +101,41 @@ class MainActivity : AppCompatActivity() {
     }
     private var settingsOpen=false
     override fun onBackPressed(){if(settingsOpen){settingsOpen=false;render()}else super.onBackPressed()}
+    private fun scrollingHeader(scroll:ScrollView,content:LinearLayout,label:String,icon:Int,description:String,expanded:Float,action:()->Unit){
+        val header=FrameLayout(this)
+        content.addView(header,LinearLayout.LayoutParams(-1,dp(192)))
+        val nav=navIcon(icon,ink).apply{contentDescription=description;setOnClickListener{action()}}
+        header.addView(nav,FrameLayout.LayoutParams(dp(48),dp(56)).apply{leftMargin=dp(16);topMargin=dp(136)})
+        val title=txt(label,expanded,true).apply{gravity=Gravity.CENTER_VERTICAL;setSingleLine(true);pivotX=0f;pivotY=0f}
+        header.addView(title,FrameLayout.LayoutParams(-2,dp(56)))
+        fun position(y:Int){
+            val t=(y.toFloat()/dp(136)).coerceIn(0f,1f)
+            val compact=24f
+            title.textSize=expanded+(compact-expanded)*t
+            val textWidth=title.paint.measureText(label)
+            val startX=((header.width-textWidth)/2f).coerceAtLeast(dp(8).toFloat())
+            title.translationX=startX+(dp(64)-startX)*t
+            title.translationY=dp(40)+(dp(136)-dp(40))*t
+        }
+        header.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->position(scroll.scrollY)}
+        scroll.setOnScrollChangeListener{_,_,y,_,_->position(y)}
+    }
     private fun settings(){
         settingsOpen=true
         val prefs=getSharedPreferences("drive_settings",MODE_PRIVATE)
         val modes=arrayOf("Solo Wi-Fi","Solo dati mobili","Wi-Fi e dati mobili")
         val root=col().apply{setBackgroundColor(if(dark)Color.BLACK else 0xfff5f5f5.toInt())}
         root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
-        val top=row()
-        top.addView(navIcon(R.drawable.ic_nav_back,ink).apply{contentDescription="Indietro";setOnClickListener{settingsOpen=false;render()}},LinearLayout.LayoutParams(dp(56),dp(56)))
-        val smallTitle=txt("Impostazioni Drive",24f,true).apply{alpha=0f}
-        top.addView(smallTitle,LinearLayout.LayoutParams(0,dp(56),1f))
-        root.addView(top)
         val scroll=ScrollView(this).apply{isFillViewport=true}
         val content=col()
-        val largeTitle=txt("Impostazioni Drive",36f,true).apply{gravity=Gravity.CENTER;setPadding(dp(16),0,dp(16),0)}
-        content.addView(largeTitle,LinearLayout.LayoutParams(-1,dp(180)))
+        scrollingHeader(scroll,content,"Impostazioni Drive",R.drawable.ic_nav_back,"Indietro",36f){settingsOpen=false;render()}
         val body=col().apply{setPadding(dp(12),dp(16),dp(12),dp(24))}
         content.addView(body)
         val spacer=View(this)
         content.addView(spacer,LinearLayout.LayoutParams(-1,0))
         scroll.addView(content)
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        scroll.setOnScrollChangeListener{_,_,y,_,_->
-            val fraction=(y.toFloat()/dp(180)).coerceIn(0f,1f)
-            largeTitle.alpha=1f-fraction
-            largeTitle.scaleX=1f-0.25f*fraction
-            largeTitle.scaleY=1f-0.25f*fraction
-            smallTitle.alpha=fraction
-        }
-        scroll.post{val extra=(scroll.height+dp(180)-content.height).coerceAtLeast(0);spacer.layoutParams=LinearLayout.LayoutParams(-1,extra)}
+        scroll.post{val extra=(scroll.height+dp(192)-content.height).coerceAtLeast(0);spacer.layoutParams=LinearLayout.LayoutParams(-1,extra)}
         fun heading(label:String){body.addView(txt(label,16f,true,muted).apply{setPadding(dp(20),dp(20),0,dp(10))})}
         fun group()=col().apply{background=shape(if(dark)0xff191919.toInt() else Color.WHITE,28);setPadding(dp(20),0,dp(20),0)}
         fun line(p:LinearLayout){p.addView(View(this).apply{setBackgroundColor(if(dark)0xff383838.toInt() else 0xffdddddd.toInt())},LinearLayout.LayoutParams(-1,dp(1)))}
@@ -148,7 +154,9 @@ class MainActivity : AppCompatActivity() {
         val info=group()
         item(info,"Informazioni su Drive"){AlertDialog.Builder(this).setTitle("Drive").setMessage("Versione di anteprima").setPositiveButton("OK",null).show()}
         body.addView(info)
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)
         setContentView(root)
+        root.requestApplyInsets()
     }
     private fun sideMenu(){
         val d=object:android.app.Dialog(this){
@@ -201,17 +209,11 @@ class MainActivity : AppCompatActivity() {
         window.statusBarColor=bg;window.navigationBarColor=bg
         window.decorView.systemUiVisibility=if(dark)0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val root=col().apply{setBackgroundColor(bg);isFocusableInTouchMode=true;requestFocus()}
-        if(android.os.Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
+        root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
         val pageTitle=if(tab==0)"Drive" else if(tab==3)"I miei file" else tabs[tab]
         val scroll=ScrollView(this).apply{isFillViewport=true}
         val content=col()
-        val largeTitle=txt(pageTitle,42f,true).apply{gravity=Gravity.CENTER;setPadding(dp(16),0,dp(16),0)}
-        content.addView(largeTitle,LinearLayout.LayoutParams(-1,dp(136)))
-        val top=row().apply{setPadding(dp(16),0,dp(8),0)}
-        top.addView(navIcon(R.drawable.ic_nav_menu,ink).apply{contentDescription="Apri menu";setOnClickListener{sideMenu()}},LinearLayout.LayoutParams(dp(48),dp(56)))
-        val heading=txt(pageTitle,24f,true).apply{alpha=0f}
-        top.addView(heading,LinearLayout.LayoutParams(0,dp(56),1f))
-        content.addView(top)
+        scrollingHeader(scroll,content,pageTitle,R.drawable.ic_nav_menu,"Apri menu",42f){sideMenu()}
         val body=col().apply{setPadding(dp(16),0,dp(16),dp(16))}
         content.addView(body)
         val spacer=View(this)
@@ -266,14 +268,9 @@ class MainActivity : AppCompatActivity() {
             }
             root.addView(search,LinearLayout.LayoutParams(-1,dp(56)).apply{setMargins(dp(16),dp(4),dp(16),dp(24))})
         }
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)
         setContentView(root)
+        root.requestApplyInsets()
         
-        scroll.setOnScrollChangeListener { _,_,y,_,_ ->
-            val fraction=(y.toFloat()/dp(136)).coerceIn(0f,1f)
-            largeTitle.alpha=1f-fraction
-            largeTitle.scaleX=1f-0.25f*fraction
-            largeTitle.scaleY=1f-0.25f*fraction
-            heading.alpha=fraction
-        }
     }
 }

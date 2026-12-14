@@ -99,7 +99,18 @@ class MainActivity : AppCompatActivity() {
             val controls=row();controls.addView(txt(if(query.isEmpty())"Nome ↑" else "Ricerca: "+query,14f,false,muted),LinearLayout.LayoutParams(0,-2,1f));controls.addView(button(if(grid)"☰" else "▦"){grid=!grid;render()}.apply{contentDescription="Cambia visualizzazione"});body.addView(controls)
             if(!demo)empty(body)else files(body,when(tab){1->listOf(Entry("Vacanze","24 elementi","folder"),Entry("Itinerario.pdf","1,4 MB","pdf"),Entry("Presentazione","3,8 MB","doc"),Entry("Milano.jpg","3,2 MB","doc"));2->listOf(Entry("Progetto condiviso","Condiviso con me","folder"));else->examples})
         }
-        val fab=row().apply{gravity=Gravity.END;setPadding(0,0,dp(20),dp(8));addView(button("+"){sheet("Nuovo",listOf("Cartella","Carica file","Scansiona")){notice()}}.apply{background=shape(0xff7535d8.toInt(),32);setTextColor(Color.WHITE);textSize=30f;contentDescription="Nuovo"},LinearLayout.LayoutParams(dp(60),dp(60)))};root.addView(fab)
+        val fab=row().apply {
+            gravity=Gravity.END
+            setPadding(0,0,dp(20),dp(8))
+            addView(FloatingActionButton(this@MainActivity).apply {
+                setImageResource(android.R.drawable.ic_input_add)
+                imageTintList=android.content.res.ColorStateList.valueOf(Color.WHITE)
+                backgroundTintList=android.content.res.ColorStateList.valueOf(0xff7535d8.toInt())
+                contentDescription="Nuovo"
+                setOnClickListener { sheet("Nuovo",listOf("Cartella","Carica file","Scansiona")){notice()} }
+            },LinearLayout.LayoutParams(dp(60),dp(60)))
+        }
+        root.addView(fab)
         val nav=row().apply{setPadding(dp(8),dp(4),dp(8),dp(8))}
         tabs.forEachIndexed{i,s->val item=col().apply{gravity=Gravity.CENTER;isFocusable=true;contentDescription=s;setOnClickListener{switch(i)}};item.addView(txt(icons[i],26f,true,if(tab==i)accent else ink).apply{gravity=Gravity.CENTER;if(tab==i)background=shape(if(dark)0xff3d2c55.toInt() else 0xffeaddff.toInt(),22)},LinearLayout.LayoutParams(dp(60),dp(38)));item.addView(txt(s,12f,tab==i,if(tab==i)accent else ink));nav.addView(item,LinearLayout.LayoutParams(0,-2,1f))};root.addView(nav);setContentView(root)
     }

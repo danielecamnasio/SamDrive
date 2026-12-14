@@ -43,7 +43,7 @@ class MainActivity : AppCompatActivity() {
     private fun button(s:String,run:()->Unit)=txt(s,16f,true,accent).apply{gravity=Gravity.CENTER;setPadding(dp(14),dp(12),dp(14),dp(12));isFocusable=true;setOnClickListener{run()}}
     private fun section(body:LinearLayout,s:String){body.addView(txt(s,20f,true).apply{setPadding(0,dp(22),0,dp(12))})}
     private fun panel()=col().apply{background=shape(card,24);setPadding(dp(16),dp(12),dp(16),dp(12))}
-    private fun notice(){AlertDialog.Builder(this).setTitle("Drive").setMessage("La connessione Google Drive non è ancora implementata.").setPositiveButton("OK",null).show()}
+    private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Drive").setMessage("La connessione Google Drive non è ancora implementata.").setPositiveButton("OK",null).show()}
     override fun onCreate(state:Bundle?){super.onCreate(state);tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;demo=state?.getBoolean("demo")?:false;render()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putBoolean("demo",demo);super.onSaveInstanceState(out)}
     private fun switch(i:Int){tab=i;query="";render()}
@@ -107,7 +107,7 @@ class MainActivity : AppCompatActivity() {
             })
         }
         p.addView(group)
-        AlertDialog.Builder(this).setTitle("Impostazioni").setView(p).setPositiveButton("Chiudi",null).show()
+        AlertDialog.Builder(this@MainActivity).setTitle("Impostazioni").setView(p).setPositiveButton("Chiudi",null).show()
     }
     private fun sideMenu(){
         val d=android.app.Dialog(this)
@@ -146,7 +146,7 @@ class MainActivity : AppCompatActivity() {
         if(android.os.Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
         val top=row().apply{setPadding(dp(16),dp(12),dp(8),0)}
         top.addView(txt(if(tab==0)"Drive" else if(tab==3)"I miei file" else tabs[tab],32f,true),LinearLayout.LayoutParams(0,dp(72),1f))
-        if(tab!=0) top.addView(button("⌕"){val input=AppCompatEditText(this).apply{hint="Cerca file";setText(query)};AlertDialog.Builder(this).setTitle("Cerca").setView(input).setPositiveButton("Cerca"){_,_->query=input.text.toString();if(tab==0)tab=3;render()}.setNegativeButton("Annulla",null).show()}.apply{contentDescription="Cerca"})
+        if(tab!=0) top.addView(button("⌕"){val input=AppCompatEditText(this@MainActivity).apply{hint="Cerca file";setText(query)};AlertDialog.Builder(this@MainActivity).setTitle("Cerca").setView(input).setPositiveButton("Cerca"){_,_->query=input.text.toString();if(tab==0)tab=3;render()}.setNegativeButton("Annulla",null).show()}.apply{contentDescription="Cerca"})
         top.addView(navIcon(R.drawable.ic_nav_menu,ink).apply{contentDescription="Apri menu";setOnClickListener{sideMenu()}},LinearLayout.LayoutParams(dp(48),dp(48)));root.addView(top)
         val scroll=ScrollView(this);val body=col().apply{setPadding(dp(16),0,dp(16),dp(16))};scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         if(demo)body.addView(txt("ANTEPRIMA · DATI DIMOSTRATIVI",12f,true,accent))
@@ -192,7 +192,7 @@ class MainActivity : AppCompatActivity() {
                 addView(txt("⌕",26f,false,muted),LinearLayout.LayoutParams(dp(34),-1))
                 addView(txt("Cerca",20f,true,muted),LinearLayout.LayoutParams(0,-1,1f))
                 contentDescription="Cerca file"
-                setOnClickListener {val input=AppCompatEditText(this).apply{hint="Cerca file";setText(query)};AlertDialog.Builder(this).setTitle("Cerca").setView(input).setPositiveButton("Cerca"){_,_->query=input.text.toString();if(tab==0)tab=3;render()}.setNegativeButton("Annulla",null).show()}
+                setOnClickListener {val input=AppCompatEditText(this@MainActivity).apply{hint="Cerca file";setText(query)};AlertDialog.Builder(this@MainActivity).setTitle("Cerca").setView(input).setPositiveButton("Cerca"){_,_->query=input.text.toString();if(tab==0)tab=3;render()}.setNegativeButton("Annulla",null).show()}
             }
             root.addView(search,LinearLayout.LayoutParams(-1,dp(56)).apply{setMargins(dp(56),dp(4),dp(56),dp(8))})
         }

@@ -21,6 +21,64 @@ import android.view.WindowInsets
 import android.widget.*
 
 class MainActivity : AppCompatActivity() {
+    private var accessToken:String?=null
+    private var accountLabel:String?=null
+    private var connecting=false
+    private val authorization by lazy { com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this) }
+    private val authorizationLauncher=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()){ result ->
+        if(result.resultCode==RESULT_OK && result.data!=null){
+            try { acceptAuthorization(authorization.getAuthorizationResultFromIntent(result.data)) }
+            catch(e:Exception){ connectionError("Autorizzazione Google non riuscita.") }
+        }else connectionError("Autorizzazione annullata.")
+    }
+    private fun connectGoogle(){
+        if(connecting)return
+        connecting=true
+        val request=com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(com.google.android.gms.common.api.Scope("https://www.googleapis.com/auth/drive")))
+            .build()
+        authorization.authorize(request).addOnSuccessListener(this){ result ->
+            if(result.hasResolution()){
+                val pending=result.pendingIntent
+                if(pending!=null) authorizationLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(pending.intentSender).build())
+                else connectionError("Autorizzazione Google non disponibile.")
+            }else acceptAuthorization(result)
+        }.addOnFailureListener(this){connectionError("Impossibile autorizzare Google Drive. Verifica account e connessione.")}
+    }
+    private fun connectionError(message:String){
+        connecting=false
+        if(!isFinishing && !isDestroyed) AlertDialog.Builder(this).setTitle("Google Drive").setMessage(message).setPositiveButton("OK",null).show()
+    }
+    private fun acceptAuthorization(result:com.google.android.gms.auth.api.identity.AuthorizationResult){
+        val token=result.accessToken
+        if(token.isNullOrBlank()){connectionError("Google non ha restituito un token di accesso.");return}
+        Thread {
+            try{
+                val url=java.net.URL("https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress)")
+                val connection=url.openConnection() as java.net.HttpURLConnection
+                val label=try{
+                    connection.connectTimeout=15000;connection.readTimeout=15000
+                    connection.setRequestProperty("Authorization","Bearer "+token)
+                    if(connection.responseCode!=200)throw java.io.IOException("Drive API "+connection.responseCode)
+                    val user=org.json.JSONObject(connection.inputStream.bufferedReader().use{it.readText()}).getJSONObject("user")
+                    user.optString("emailAddress").ifBlank{user.optString("displayName","Account Google")}
+                }finally{connection.disconnect()}
+                runOnUiThread{
+                    if(!isFinishing && !isDestroyed){
+                        accessToken=token;accountLabel=label;connecting=false;demo=false
+                        if(settingsOpen)settings() else render()
+                        Toast.makeText(this,"Account Google collegato",Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }catch(e:Exception){runOnUiThread{connectionError("Accesso a Google Drive non riuscito. Riprova.")}}
+        }.start()
+    }
+    private fun accountAction(){
+        if(accountLabel==null){connectGoogle();return}
+        AlertDialog.Builder(this).setTitle("Account Google").setMessage(accountLabel)
+            .setPositiveButton("Disconnetti"){_,_->accessToken=null;accountLabel=null;if(settingsOpen)settings() else render()}
+            .setNegativeButton("Annulla",null).show()
+    }
     private var tab=0
     private var grid=false
     private var sortMode=0
@@ -82,7 +140,7 @@ class MainActivity : AppCompatActivity() {
         val t=col().apply{setPadding(dp(12),0,0,0);addView(txt(e.name,15f,true));addView(txt(e.detail,13f,false,muted))}
         r.addView(t,if(compact)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f));r.addView(button("⋮"){fileMenu(e)});r.setOnClickListener{fileMenu(e)};return r
     }
-    private fun empty(body:LinearLayout){val p=panel();p.addView(txt("Nessun account collegato",19f,true));p.addView(txt("Accedi a Google Drive per visualizzare i tuoi file.",14f,false,muted));p.addView(button("Collega account Google"){notice()});p.addView(button("Visualizza anteprima dimostrativa"){demo=true;render()});body.addView(p)}
+    private fun empty(body:LinearLayout){val p=panel();p.addView(txt(accountLabel?:"Nessun account collegato",19f,true));p.addView(txt(if(accountLabel==null)"Accedi a Google Drive per visualizzare i tuoi file." else "Account collegato. Visualizzazione file in preparazione.",14f,false,muted));p.addView(button(if(accountLabel==null)"Collega account Google" else "Gestisci account Google"){accountAction()});p.addView(button("Visualizza anteprima dimostrativa"){demo=true;render()});body.addView(p)}
     private class EntryHolder(val frame:LinearLayout):RecyclerView.ViewHolder(frame)
     private fun files(body:LinearLayout,items:List<Entry>){
         val filtered=items.filter{it.name.contains(query,true)}
@@ -167,7 +225,7 @@ class MainActivity : AppCompatActivity() {
         }
         heading("Sincronizza")
         val sync=group()
-        item(sync,"Account Google","Nessun account collegato"){notice()}
+        item(sync,"Account Google",accountLabel?:"Nessun account collegato"){accountAction()}
         line(sync)
         item(sync,"Sincronizza usando",modes[prefs.getInt("sync_network",0).coerceIn(0,2)]){
             AlertDialog.Builder(this).setTitle("Sincronizza usando").setSingleChoiceItems(modes,prefs.getInt("sync_network",0)){d,i->prefs.edit().putInt("sync_network",i).apply();d.dismiss();settings()}.setNegativeButton("Annulla",null).show()

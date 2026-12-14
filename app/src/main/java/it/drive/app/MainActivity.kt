@@ -469,9 +469,16 @@ class MainActivity : AppCompatActivity() {
             }else p.addView(button(s){d.dismiss();callback(i)}.apply{gravity=Gravity.START;setTextColor(if(s=="Elimina")0xffe34a50.toInt() else ink)})
         }
         run {
-            p.background=shape(if(dark)0xe6333333.toInt() else 0xe6e6e6e6.toInt(),24)
+            p.background=shape(if(dark)0xff292929.toInt() else 0xfff5f5f5.toInt(),if(title=="Nuovo")32 else 24)
+            p.clipToOutline=true
             val wrapper=FrameLayout(this)
-            wrapper.addView(p,FrameLayout.LayoutParams(-1,-2).apply{setMargins(dp(12),0,dp(12),dp(12))})
+            val gap=if(title=="Nuovo")20 else 12
+            wrapper.addView(p,FrameLayout.LayoutParams(-1,-2).apply{setMargins(dp(gap),0,dp(gap),dp(gap))})
+            if(title=="Nuovo")wrapper.setOnApplyWindowInsetsListener{v,insets->
+                val bottom=insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+                v.setPadding(0,0,0,bottom)
+                insets
+            }
             d.setContentView(wrapper)
             d.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         }

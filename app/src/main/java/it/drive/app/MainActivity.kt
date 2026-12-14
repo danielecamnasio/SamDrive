@@ -23,6 +23,9 @@ import android.widget.*
 class MainActivity : AppCompatActivity() {
     private var tab=0
     private var grid=false
+    private var sortMode=0
+    private var ascending=true
+    private val sortLabels=listOf("Nome","Tipo","Dimensione","Data di modifica")
     private var demo=false
     private var query=""
     private val tabs=listOf("Home","Speciali","Condivisi","File")
@@ -33,7 +36,7 @@ class MainActivity : AppCompatActivity() {
     private val bg get()=if(dark) 0xff141318.toInt() else 0xfff5f2fb.toInt()
     private val card get()=if(dark) 0xff25232d.toInt() else 0xfffdfbff.toInt()
     private val accent get()=if(dark) 0xffbd98f4.toInt() else 0xffa574eb.toInt()
-    data class Entry(val name:String,val detail:String,val kind:String)
+    data class Entry(val name:String,val detail:String,val kind:String,val modified:Long?=null)
     private val examples=listOf(Entry("Documenti","12 elementi","folder"),Entry("Foto","428 elementi","folder"),Entry("Progetti","5 elementi","folder"),Entry("Backup","2 elementi","folder"),Entry("Manuale Drive.pdf","2,8 MB","pdf"),Entry("Note riunione.docx","1,1 MB","doc"),Entry("Budget.xlsx","582 KB","sheet"))
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun col()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -74,14 +77,21 @@ class MainActivity : AppCompatActivity() {
     private fun empty(body:LinearLayout){val p=panel();p.addView(txt("Nessun account collegato",19f,true));p.addView(txt("Accedi a Google Drive per visualizzare i tuoi file.",14f,false,muted));p.addView(button("Collega account Google"){notice()});p.addView(button("Visualizza anteprima dimostrativa"){demo=true;render()});body.addView(p)}
     private class EntryHolder(val frame:LinearLayout):RecyclerView.ViewHolder(frame)
     private fun files(body:LinearLayout,items:List<Entry>){
-        val list=items.filter{it.name.contains(query,true)}
+        val filtered=items.filter{it.name.contains(query,true)}
+        val sorted=when(sortMode){
+            1->filtered.sortedWith(compareBy<Entry>{it.kind}.thenBy{it.name.lowercase()})
+            2->filtered.sortedBy{e->val n=e.detail.substringBefore(" ").replace(',','.').toDoubleOrNull()?:0.0;when{e.detail.endsWith("GB")->n*1048576;e.detail.endsWith("MB")->n*1024;e.detail.endsWith("KB")->n;else->0.0}}
+            3->filtered.sortedBy{it.modified?:0L}
+            else->filtered.sortedBy{it.name.lowercase()}
+        }
+        val list=if(ascending)sorted else sorted.reversed()
         val recycler=RecyclerView(this).apply {
             layoutManager=if(grid) GridLayoutManager(this@MainActivity,2) else LinearLayoutManager(this@MainActivity)
             isNestedScrollingEnabled=false
             adapter=object:RecyclerView.Adapter<EntryHolder>() {
                 override fun getItemCount()=list.size
                 override fun onCreateViewHolder(parent:android.view.ViewGroup,viewType:Int):EntryHolder {
-                    val frame=col().apply { layoutParams=RecyclerView.LayoutParams(-1,-2) }
+                    val frame=col().apply { layoutParams=RecyclerView.LayoutParams(-1,-2).apply{setMargins(if(grid)dp(4) else 0,dp(4),if(grid)dp(4) else 0,dp(4))} }
                     return EntryHolder(frame)
                 }
                 override fun onBindViewHolder(holder:EntryHolder,position:Int) {
@@ -213,7 +223,7 @@ class MainActivity : AppCompatActivity() {
         settingsOpen=false
         window.statusBarColor=bg;window.navigationBarColor=bg
         window.decorView.systemUiVisibility=if(dark)0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        val root=col().apply{setBackgroundColor(bg);isFocusableInTouchMode=true;requestFocus()}
+        val root=FrameLayout(this).apply{setBackgroundColor(bg);isFocusableInTouchMode=true;requestFocus()}
         root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
         val pageTitle=if(tab==0)"Drive" else if(tab==3)"I miei file" else tabs[tab]
         val scroll=ScrollView(this).apply{isFillViewport=true}
@@ -224,11 +234,11 @@ class MainActivity : AppCompatActivity() {
         val spacer=View(this)
         content.addView(spacer,LinearLayout.LayoutParams(-1,0))
         scroll.addView(content)
-        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        root.addView(scroll,FrameLayout.LayoutParams(-1,-1))
         scroll.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->
             val minimumScroll=dp(136)
             val naturalHeight=content.height-spacer.height
-            val extra=(scroll.height+minimumScroll-naturalHeight).coerceAtLeast(0)
+            val extra=(scroll.height+minimumScroll-naturalHeight).coerceAtLeast(dp(148))
             if(spacer.layoutParams.height!=extra)spacer.layoutParams=LinearLayout.LayoutParams(-1,extra)
         }
         if(demo)body.addView(txt("ANTEPRIMA · DATI DIMOSTRATIVI",12f,true,accent))
@@ -238,30 +248,33 @@ class MainActivity : AppCompatActivity() {
             section(body,"Accesso rapido");val quick=row();listOf("I miei file","Speciali","Condivisi","Cestino").forEachIndexed{i,s->quick.addView(col().apply{gravity=Gravity.CENTER;background=shape(card,18);setPadding(0,dp(8),0,dp(12));addView(navIcon(listOf(R.drawable.ic_nav_folder,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_trash)[i],ink),LinearLayout.LayoutParams(dp(42),dp(42)));addView(txt(s,13f,true).apply{gravity=Gravity.CENTER});setOnClickListener{when(i){0->switch(3);1->switch(1);2->switch(2);else->notice()}}},LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(3),0,dp(3),0)})};body.addView(quick)
             section(body,"Archiviazione");val p=panel();p.addView(txt(if(demo)"12,4 GB di 100 GB utilizzati" else "Spazio non disponibile",15f,true));p.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=if(demo)12 else 0;progressTintList=android.content.res.ColorStateList.valueOf(accent)});body.addView(p)
         }else{
-            val controls=row();controls.addView(txt(if(query.isEmpty())"Nome ↑" else "Ricerca: "+query,14f,false,muted),LinearLayout.LayoutParams(0,-2,1f));controls.addView(button(if(grid)"☰" else "▦"){grid=!grid;render()}.apply{contentDescription="Cambia visualizzazione"});body.addView(controls)
+            val controls=row()
+            controls.addView(txt(sortLabels[sortMode]+(if(ascending)" ↑" else " ↓"),14f,false,muted).apply{
+                setPadding(dp(8),dp(12),0,dp(12))
+                setOnClickListener{
+                    val choices=sortLabels.flatMap{listOf(it+" ↑",it+" ↓")}.toTypedArray()
+                    AlertDialog.Builder(this@MainActivity).setTitle("Ordina per").setSingleChoiceItems(choices,sortMode*2+(if(ascending)0 else 1)){d,i->sortMode=i/2;ascending=i%2==0;d.dismiss();render()}.setNegativeButton("Annulla",null).show()
+                }
+            },LinearLayout.LayoutParams(0,-2,1f))
+            controls.addView(navIcon(if(grid)R.drawable.ic_view_list else R.drawable.ic_view_grid,ink).apply{contentDescription=if(grid)"Visualizza elenco" else "Visualizza griglia";setOnClickListener{grid=!grid;render()}},LinearLayout.LayoutParams(dp(48),dp(48)))
+            body.addView(controls)
             if(!demo)empty(body)else files(body,when(tab){1->listOf(Entry("Vacanze","24 elementi","folder"),Entry("Itinerario.pdf","1,4 MB","pdf"),Entry("Presentazione","3,8 MB","doc"),Entry("Milano.jpg","3,2 MB","doc"));2->listOf(Entry("Progetto condiviso","Condiviso con me","folder"));else->examples})
         }
-        val fab=row().apply {
-            gravity=Gravity.END
-            setPadding(0,0,dp(20),dp(8))
-            addView(FloatingActionButton(this@MainActivity).apply {
-                setImageResource(R.drawable.ic_upload)
-                customSize=dp(44)
-                useCompatPadding=false
-                imageTintList=android.content.res.ColorStateList.valueOf(Color.WHITE)
-                backgroundTintList=android.content.res.ColorStateList.valueOf(0xffa574eb.toInt())
-                contentDescription="Carica file"
-                setOnClickListener { sheet("Nuovo",listOf("Cartella","Carica file","Scansiona")){notice()} }
-            },LinearLayout.LayoutParams(dp(44),dp(44)))
+        val fab=navIcon(R.drawable.ic_upload,accent).apply{
+            background=shape(if(dark)0xff383838.toInt() else 0xffdddddd.toInt(),22)
+            setPadding(dp(10),dp(10),dp(10),dp(10))
+            elevation=dp(3).toFloat()
+            contentDescription="Carica file"
+            setOnClickListener{sheet("Nuovo",listOf("Cartella","Carica file","Scansiona")){notice()}}
         }
-        root.addView(fab)
+        root.addView(fab,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.BOTTOM or Gravity.RIGHT).apply{rightMargin=dp(20);bottomMargin=dp(92)})
         run {
             val search=row().apply{
                 gravity=Gravity.CENTER_VERTICAL
-                background=shape(if(dark)0xff333333.toInt() else 0xffe6e6e6.toInt(),32)
+                background=shape(if(dark)0xe6333333.toInt() else 0xe6e6e6e6.toInt(),32)
                 setPadding(dp(20),0,dp(20),0)
 
-                addView(navIcon(R.drawable.ic_search,muted),LinearLayout.LayoutParams(dp(32),-1))
+                addView(navIcon(R.drawable.ic_search,muted).apply{setPadding(dp(5),dp(5),dp(5),dp(5))},LinearLayout.LayoutParams(dp(36),-1))
                 addView(AppCompatEditText(this@MainActivity).apply {
                     hint="Cerca";setSingleLine(true);setTextColor(ink);setHintTextColor(muted)
                     textSize=18f;background=null;setPadding(dp(8),0,0,0)
@@ -276,7 +289,7 @@ class MainActivity : AppCompatActivity() {
                 },LinearLayout.LayoutParams(0,-1,1f))
 
             }
-            root.addView(search,LinearLayout.LayoutParams(-1,dp(56)).apply{setMargins(dp(16),dp(4),dp(16),dp(24))})
+            root.addView(search,FrameLayout.LayoutParams(-1,dp(56),Gravity.BOTTOM).apply{setMargins(dp(16),0,dp(16),dp(24))})
         }
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)
         setContentView(root)

@@ -242,8 +242,157 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun selectionAction(i:Int){
-        if(i==3)sheet("Altro",listOf("Condividi","Rinomina","Aggiungi a Speciali","Gestisci accesso","Rendi disponibile offline")){Toast.makeText(this,"Funzione in preparazione",Toast.LENGTH_SHORT).show()}
-        else Toast.makeText(this,"Funzione in preparazione",Toast.LENGTH_SHORT).show()
+        val entries=selected.toList()
+        if(i==3)sheet("Altro",listOf("Condividi","Rinomina","Aggiungi a Speciali","Gestisci accesso","Rendi disponibile offline","Scarica")){choice->
+            if(choice==5)startDownload(entries) else unavailable()
+        }else unavailable()
+    }
+    private fun unavailable(){Toast.makeText(this,"Funzione in preparazione",Toast.LENGTH_SHORT).show()}
+    private var operationBusy=false
+    private var uploadParent:String?=null
+    private var uploadAccount:String?=null
+    private var downloadEntry:Entry?=null
+    private var downloadAccount:String?=null
+    private val uploadPicker=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()){uris->
+        val parent=uploadParent
+        val email=uploadAccount
+        uploadParent=null;uploadAccount=null
+        if(uris.isNotEmpty()){
+            if(parent==null || email==null || accountLabel!=email){operationMessage("Caricamento","Account o destinazione non più disponibili. Seleziona nuovamente i file.")}
+            else runDriveOperation("Caricamento file"){token->
+                var done=0
+                try{for(uri in uris){uploadDocument(token,parent,uri);done++}}
+                catch(e:Exception){throw java.io.IOException("$done di ${uris.size} file caricati. "+(e.message?:"Errore di caricamento"),e)}
+                "$done file caricati"
+            }
+        }
+    }
+    private val downloadPicker=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")){uri->
+        val entry=downloadEntry
+        val email=downloadAccount
+        downloadEntry=null;downloadAccount=null
+        if(uri!=null){
+            if(entry==null || email==null || accountLabel!=email){operationMessage("Download","Sessione non disponibile. Riprova.")}
+            else runDriveOperation("Download",false){token->
+                val conn=driveConnection(token,"files/${android.net.Uri.encode(entry.id.orEmpty())}?alt=media")
+                try{
+                    checkDriveResponse(conn)
+                    val output=contentResolver.openOutputStream(uri,"w") ?: throw java.io.IOException("Impossibile scrivere il file")
+                    output.use{out->conn.inputStream.use{input->input.copyTo(out)}}
+                }finally{conn.disconnect()}
+                "File scaricato"
+            }
+        }
+    }
+    private fun operationMessage(title:String,message:String){
+        if(!isFinishing && !isDestroyed)AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("OK",null).show()
+    }
+    private fun driveConnection(token:String,path:String,method:String="GET",upload:Boolean=false):java.net.HttpURLConnection{
+        val base=if(upload)"https://www.googleapis.com/upload/drive/v3/" else "https://www.googleapis.com/drive/v3/"
+        return (java.net.URL(base+path).openConnection() as java.net.HttpURLConnection).apply{
+            requestMethod=method;connectTimeout=20000;readTimeout=60000
+            setRequestProperty("Authorization","Bearer $token")
+        }
+    }
+    private fun checkDriveResponse(conn:java.net.HttpURLConnection){
+        val code=conn.responseCode
+        if(code !in 200..299)throw java.io.IOException(when(code){
+            401->"Sessione Google scaduta. Riprova dopo aver ricollegato l'account."
+            403->"Google Drive ha negato l'operazione. Verifica spazio e autorizzazioni."
+            404->"File o cartella non disponibile."
+            else->"Errore Google Drive ($code)"
+        })
+    }
+    private fun runDriveOperation(title:String,refresh:Boolean=true,work:(String)->String){
+        val token=accessToken
+        val email=accountLabel
+        if(token==null || email==null){operationMessage(title,"Collega un account Google Drive.");return}
+        if(operationBusy)return
+        operationBusy=true
+        val box=col().apply{
+            setPadding(dp(24),dp(16),dp(24),dp(20))
+            addView(ProgressBar(this@MainActivity),LinearLayout.LayoutParams(dp(40),dp(40)).apply{gravity=Gravity.CENTER})
+            addView(txt("Operazione in corso…",14f,false,muted).apply{gravity=Gravity.CENTER;setPadding(0,dp(12),0,0)})
+        }
+        val progress=AlertDialog.Builder(this).setTitle(title).setView(box).setCancelable(false).show()
+        Thread{
+            val result=runCatching{work(token)}
+            runOnUiThread{
+                operationBusy=false
+                if(!isFinishing && !isDestroyed){
+                    progress.dismiss()
+                    if(accountLabel==email){
+                        if(refresh){selecting=false;selected.clear();loadRootFiles();render()}
+                        result.onSuccess{Toast.makeText(this,it,Toast.LENGTH_SHORT).show()}
+                            .onFailure{operationMessage(title,it.message?:"Operazione non riuscita")}
+                    }
+                }
+            }
+        }.start()
+    }
+    private fun createFolder(){
+        if(accessToken==null){operationMessage("Nuova cartella","Collega un account Google Drive.");return}
+        val parent=folders.lastOrNull()?.id ?: "root"
+        val input=AppCompatEditText(this).apply{hint="Nome cartella";isSingleLine=true}
+        val box=col().apply{setPadding(dp(24),0,dp(24),0);addView(input)}
+        val dialog=AlertDialog.Builder(this).setTitle("Nuova cartella").setView(box).setNegativeButton("Annulla",null).setPositiveButton("Crea",null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val name=input.text.toString().trim()
+            if(name.isEmpty()){input.error="Inserisci un nome";return@setOnClickListener}
+            dialog.dismiss()
+            runDriveOperation("Nuova cartella"){token->
+                val json=org.json.JSONObject().put("name",name).put("mimeType","application/vnd.google-apps.folder").put("parents",org.json.JSONArray().put(parent))
+                val conn=driveConnection(token,"files?fields=id","POST")
+                try{
+                    conn.doOutput=true;conn.setRequestProperty("Content-Type","application/json; charset=UTF-8")
+                    conn.outputStream.use{it.write(json.toString().toByteArray(Charsets.UTF_8))}
+                    checkDriveResponse(conn);conn.inputStream.use{it.readBytes()}
+                }finally{conn.disconnect()}
+                "Cartella creata"
+            }
+        }
+    }
+    private fun startUpload(){
+        val email=accountLabel
+        if(accessToken==null || email==null){operationMessage("Caricamento","Collega un account Google Drive.");return}
+        if(operationBusy)return
+        uploadParent=folders.lastOrNull()?.id ?: "root";uploadAccount=email
+        uploadPicker.launch(arrayOf("*/*"))
+    }
+    private fun uploadDocument(token:String,parent:String,uri:android.net.Uri){
+        var name="File"
+        var size:Long?=null
+        contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME,android.provider.OpenableColumns.SIZE),null,null,null)?.use{c->
+            if(c.moveToFirst()){
+                if(!c.isNull(0))name=c.getString(0)
+                if(!c.isNull(1))size=c.getLong(1).takeIf{it>=0}
+            }
+        }
+        val mime=(contentResolver.getType(uri) ?: "application/octet-stream").takeIf{!it.contains('\r') && !it.contains('\n')} ?: "application/octet-stream"
+        val json=org.json.JSONObject().put("name",name).put("parents",org.json.JSONArray().put(parent))
+        val boundary="samdrive_"+java.util.UUID.randomUUID().toString()
+        val prefix=("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$json\r\n--$boundary\r\nContent-Type: $mime\r\n\r\n").toByteArray(Charsets.UTF_8)
+        val suffix="\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+        val conn=driveConnection(token,"files?uploadType=multipart&fields=id","POST",true)
+        try{
+            conn.doOutput=true;conn.setRequestProperty("Content-Type","multipart/related; boundary=$boundary")
+            val knownSize=size
+            if(knownSize!=null)conn.setFixedLengthStreamingMode(knownSize+prefix.size+suffix.size) else conn.setChunkedStreamingMode(65536)
+            val input=contentResolver.openInputStream(uri) ?: throw java.io.IOException("Impossibile leggere $name")
+            input.use{source->conn.outputStream.use{out->out.write(prefix);source.copyTo(out);out.write(suffix)}}
+            checkDriveResponse(conn);conn.inputStream.use{it.readBytes()}
+        }finally{conn.disconnect()}
+    }
+    private fun startDownload(entries:List<Entry>){
+        val email=accountLabel
+        if(accessToken==null || email==null){operationMessage("Download","Collega un account Google Drive.");return}
+        if(operationBusy)return
+        val entry=entries.singleOrNull()
+        if(entry==null || entry.id==null || entry.kind=="folder" || entry.mime.startsWith("application/vnd.google-apps.")){
+            operationMessage("Download","Seleziona un singolo file non nativo di Google. Il download di cartelle, documenti Google e selezioni multiple non è ancora disponibile.")
+            return
+        }
+        downloadEntry=entry;downloadAccount=email;downloadPicker.launch(entry.name)
     }
     private var quotaText="Spazio non disponibile"
     private var quotaPercent=0
@@ -693,7 +842,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10),dp(10),dp(10),dp(10))
             elevation=dp(3).toFloat()
             contentDescription="Carica file"
-            setOnClickListener{sheet("Nuovo",listOf("Cartella","Carica file","Scansiona")){notice()}}
+            setOnClickListener{sheet("Nuovo",listOf("Cartella","Carica file","Scansiona")){i->when(i){0->createFolder();1->startUpload();else->unavailable()}}}
         }
         if(!selecting)root.addView(fab,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.BOTTOM or Gravity.RIGHT).apply{rightMargin=dp(20);bottomMargin=dp(92)})
         if(selecting){root.addView(selectionBar(),FrameLayout.LayoutParams(-1,dp(64),Gravity.BOTTOM).apply{setMargins(dp(24),0,dp(24),dp(16))})}else run {

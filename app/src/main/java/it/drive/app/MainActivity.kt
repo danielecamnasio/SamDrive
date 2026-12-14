@@ -144,6 +144,37 @@ class MainActivity : AppCompatActivity() {
             }catch(e:UnauthorizedToken){runOnUiThread{if(!isFinishing && !isDestroyed)retryExpiredToken(token)}}catch(e:Exception){runOnUiThread{connectionError("Accesso a Google Drive non riuscito. Riprova.")}}
         }.start()
     }
+    private fun disconnectGoogle(){
+        if(connecting)return
+        val email=sessionPrefs.getString("account_email",null) ?: accountLabel ?: return
+        connecting=true
+        refreshHandler.removeCallbacks(refreshTask)
+        val request=com.google.android.gms.auth.api.identity.RevokeAccessRequest.builder()
+            .setAccount(android.accounts.Account(email,"com.google"))
+            .setScopes(listOf(com.google.android.gms.common.api.Scope("https://www.googleapis.com/auth/drive")))
+            .build()
+        authorization.revokeAccess(request).addOnSuccessListener(this){
+            accessToken=null;accountLabel=null;tokenCheckedAt=0L
+            restoringSession=false;retryUnauthorized=false;connecting=false
+            sessionPrefs.edit().remove("account_email").apply()
+            query="";demo=false
+            if(settingsOpen)settings() else render()
+            Toast.makeText(this,"Account scollegato e accesso revocato",Toast.LENGTH_SHORT).show()
+        }.addOnFailureListener(this){
+            connecting=false
+            if(accessToken!=null)scheduleRefresh()
+            AlertDialog.Builder(this).setTitle("Disconnessione non riuscita")
+                .setMessage("Non è stato possibile confermare la revoca dell’accesso Google. Riprova con una connessione attiva.")
+                .setPositiveButton("Riprova"){_,_->disconnectGoogle()}
+                .setNegativeButton("Annulla",null).show()
+        }
+    }
+    private fun confirmDisconnect(){
+        AlertDialog.Builder(this).setTitle("Disconnetti account")
+            .setMessage("Vuoi scollegare l’account e revocare l’accesso di SamDrive a Google Drive? I file su Drive non verranno eliminati.")
+            .setPositiveButton("Disconnetti"){_,_->disconnectGoogle()}
+            .setNegativeButton("Annulla",null).show()
+    }
     private fun accountAction(){
         if(connecting)return
         retryUnauthorized=false
@@ -152,12 +183,12 @@ class MainActivity : AppCompatActivity() {
             if(saved==null){connectGoogle();return}
             AlertDialog.Builder(this).setTitle("Account Google").setMessage(saved)
                 .setPositiveButton("Ricollega"){_,_->connectGoogle(saved)}
-                .setNeutralButton("Disconnetti"){_,_->sessionPrefs.edit().remove("account_email").apply();if(settingsOpen)settings() else render()}
+                .setNeutralButton("Disconnetti"){_,_->confirmDisconnect()}
                 .setNegativeButton("Annulla",null).show()
             return
         }
         AlertDialog.Builder(this).setTitle("Account Google").setMessage(accountLabel)
-            .setPositiveButton("Disconnetti"){_,_->refreshHandler.removeCallbacks(refreshTask);accessToken=null;accountLabel=null;sessionPrefs.edit().remove("account_email").apply();if(settingsOpen)settings() else render()}
+            .setPositiveButton("Disconnetti"){_,_->confirmDisconnect()}
             .setNegativeButton("Annulla",null).show()
     }
     private var tab=0

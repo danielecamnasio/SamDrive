@@ -30,6 +30,9 @@ jobs:
           test -n "$GH_ACCESS_TOKEN"
           curl --fail --silent --show-error --output /dev/null --user "$GH_USERNAME:$GH_ACCESS_TOKEN" 'https://maven.pkg.github.com/tribalfs/sesl-androidx/sesl/androidx/appcompat/appcompat/1.8.0%2B1.0.38-sesl9%2Brev8/appcompat-1.8.0%2B1.0.38-sesl9%2Brev8.pom'
       - name: Build debug APK
+        env:
+          GH_ACCESS_TOKEN: ${{ secrets.GH_ACCESS_TOKEN }}
+          GH_USERNAME: ${{ github.repository_owner }}
         run: gradle --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:

@@ -238,7 +238,7 @@ class MainActivity : AppCompatActivity() {
                 },LinearLayout.LayoutParams(0,-1,1f))
 
             }
-            root.addView(search,LinearLayout.LayoutParams(-1,dp(56)).apply{setMargins(dp(16),dp(4),dp(16),dp(8))})
+            root.addView(search,LinearLayout.LayoutParams(-1,dp(56)).apply{setMargins(dp(16),dp(4),dp(16),dp(24))})
         }
         setContentView(root)
         

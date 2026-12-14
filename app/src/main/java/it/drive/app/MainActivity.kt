@@ -86,6 +86,29 @@ class MainActivity : AppCompatActivity() {
         imageTintList=android.content.res.ColorStateList.valueOf(tint)
         scaleType=ImageView.ScaleType.CENTER
     }
+    private fun settings(){
+        val prefs=getSharedPreferences("drive_settings",MODE_PRIVATE)
+        val modes=arrayOf("Solo Wi-Fi","Solo dati mobili","Wi-Fi e dati mobili")
+        val selected=prefs.getInt("sync_network",0).coerceIn(0,2)
+        val p=panel()
+        p.addView(txt("Account",18f,true))
+        p.addView(button("Account Google"){notice()}.apply{gravity=Gravity.START})
+        p.addView(txt("Sincronizzazione",18f,true).apply{setPadding(0,dp(20),0,dp(8))})
+        p.addView(txt("Rete utilizzata per sincronizzare i file",14f,false,muted))
+        val group=RadioGroup(this)
+        modes.forEachIndexed{i,label->
+            group.addView(androidx.appcompat.widget.AppCompatRadioButton(this).apply{
+                id=View.generateViewId()
+                text=label
+                setTextColor(ink)
+                setPadding(0,dp(8),0,dp(8))
+                isChecked=i==selected
+                setOnClickListener{prefs.edit().putInt("sync_network",i).apply()}
+            })
+        }
+        p.addView(group)
+        AlertDialog.Builder(this).setTitle("Impostazioni").setView(p).setPositiveButton("Chiudi",null).show()
+    }
     private fun sideMenu(){
         val d=android.app.Dialog(this)
         val p=col().apply{
@@ -93,16 +116,16 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16),dp(16),dp(16),dp(24))
         }
         val header=row().apply{gravity=Gravity.END}
-        header.addView(navIcon(R.drawable.ic_nav_settings,muted).apply{contentDescription="Impostazioni";setOnClickListener{d.dismiss();notice()}},LinearLayout.LayoutParams(dp(48),dp(48)))
+        header.addView(navIcon(R.drawable.ic_nav_settings,muted).apply{contentDescription="Impostazioni";setOnClickListener{d.dismiss();settings()}},LinearLayout.LayoutParams(dp(48),dp(48)))
         p.addView(header)
-        val entries=listOf("⌂" to "Home","☆" to "Speciali","♧" to "Condivisi","▱" to "I miei file","♲" to "Cestino","◉" to "Account Google","" to if(demo)"Esci dall’anteprima" else "Anteprima dimostrativa")
+        val entries=listOf("⌂" to "Home","☆" to "Speciali","♧" to "Condivisi","▱" to "I miei file","♲" to "Cestino","" to if(demo)"Esci dall’anteprima" else "Anteprima dimostrativa")
         entries.forEachIndexed{i,(symbol,label)->
             val item=row().apply{
                 setPadding(dp(14),0,dp(12),0)
                 if(i==tab)background=shape(if(dark)0xff505050.toInt() else 0xffd5d5d5.toInt(),12)
-                addView(navIcon(listOf(R.drawable.ic_nav_home,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_folder,R.drawable.ic_nav_trash,R.drawable.ic_nav_account,R.drawable.ic_nav_preview)[i],ink),LinearLayout.LayoutParams(dp(42),dp(56)))
+                addView(navIcon(listOf(R.drawable.ic_nav_home,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_folder,R.drawable.ic_nav_trash,R.drawable.ic_nav_preview)[i],ink),LinearLayout.LayoutParams(dp(42),dp(56)))
                 addView(txt(label,19f,i==tab,ink),LinearLayout.LayoutParams(0,dp(56),1f))
-                setOnClickListener{d.dismiss();when(i){0,1,2,3->switch(i);6->{demo=!demo;render()};else->notice()}}
+                setOnClickListener{d.dismiss();when(i){0,1,2,3->switch(i);5->{demo=!demo;render()};else->notice()}}
             }
             p.addView(item)
         }

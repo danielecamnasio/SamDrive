@@ -120,14 +120,19 @@ class MainActivity : AppCompatActivity() {
         if(token.isNullOrBlank()){connectionError("Google non ha restituito un token di accesso.");return}
         Thread {
             try{
-                val url=java.net.URL("https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress)")
+                val url=java.net.URL("https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress),storageQuota(limit,usage)")
                 val connection=url.openConnection() as java.net.HttpURLConnection
                 val label=try{
                     connection.connectTimeout=15000;connection.readTimeout=15000
                     connection.setRequestProperty("Authorization","Bearer "+token)
                     if(connection.responseCode==401)throw UnauthorizedToken()
                     if(connection.responseCode!=200)throw java.io.IOException("Drive API "+connection.responseCode)
-                    val user=org.json.JSONObject(connection.inputStream.bufferedReader().use{it.readText()}).getJSONObject("user")
+                    val about=org.json.JSONObject(connection.inputStream.bufferedReader().use{it.readText()})
+                    val quota=about.optJSONObject("storageQuota")
+                    val used=quota?.optString("usage")?.toLongOrNull()
+                    val limit=quota?.optString("limit")?.toLongOrNull()
+                    runOnUiThread{quotaText=if(used==null)"Spazio non disponibile" else formatSize(used)+(if(limit!=null)" di "+formatSize(limit) else "")+" utilizzati";quotaPercent=if(used!=null && limit!=null && limit>0)(used.toDouble()/limit*100).toInt().coerceIn(0,100) else 0}
+                    val user=about.getJSONObject("user")
                     user.optString("emailAddress").also{if(it.isBlank())throw java.io.IOException("Missing account email")}
                 }finally{connection.disconnect()}
                 runOnUiThread{
@@ -160,7 +165,7 @@ class MainActivity : AppCompatActivity() {
             accessToken=null;accountLabel=null;tokenCheckedAt=0L
             restoringSession=false;retryUnauthorized=false;connecting=false
             sessionPrefs.edit().remove("account_email").apply()
-            query="";demo=false;folders.clear()
+            query="";demo=false;folders.clear();globalSearch=false;quotaText="Spazio non disponibile";quotaPercent=0
             thumbnails.evictAll();loadGeneration++;realEntries=emptyList();filesLoaded=false;filesLoading=false;filesError=null;filesRetryPending=false
             if(settingsOpen)settings() else render()
             Toast.makeText(this,"Account scollegato e accesso revocato",Toast.LENGTH_SHORT).show()
@@ -197,6 +202,9 @@ class MainActivity : AppCompatActivity() {
     }
     private val folders=mutableListOf<Entry>()
     private var folderOrigin=3
+    private var quotaText="Spazio non disponibile"
+    private var quotaPercent=0
+    private var globalSearch=false
     private var realEntries:List<Entry> = emptyList()
     private var filesLoading=false
     private var filesError:String?=null
@@ -208,7 +216,8 @@ class MainActivity : AppCompatActivity() {
         val generation=++loadGeneration
         val currentTab=tab
         val parent=folders.lastOrNull()?.id ?: "root"
-        val filter=when(currentTab){0->"trashed = false and mimeType != 'application/vnd.google-apps.folder'";1->"trashed = false and starred = true";2->"trashed = false and sharedWithMe = true";else->"'$parent' in parents and trashed = false"}
+        val escaped=query.replace("\\","\\\\").replace("'","\\'")
+        val filter=if(globalSearch && query.isNotBlank())"trashed = false and name contains '$escaped'" else when(currentTab){0->"trashed = false and mimeType != 'application/vnd.google-apps.folder'";1->"trashed = false and starred = true";2->"trashed = false and sharedWithMe = true";4->"trashed = true";else->"'$parent' in parents and trashed = false"}
         filesLoaded=false;realEntries=emptyList()
         filesLoading=true;filesError=null
         Thread {
@@ -295,7 +304,7 @@ class MainActivity : AppCompatActivity() {
     private val sortLabels=listOf("Nome","Tipo","Dimensione","Data di modifica")
     private var demo=false
     private var query=""
-    private val tabs=listOf("Home","Speciali","Condivisi","File")
+    private val tabs=listOf("Home","Speciali","Condivisi","File","Cestino")
     private val icons=listOf("⌂","☆","♧","▱")
     private val dark get()=resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val ink get()=if(dark) 0xfff5f3fa.toInt() else 0xff18151e.toInt()
@@ -316,7 +325,7 @@ class MainActivity : AppCompatActivity() {
     private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Drive").setMessage("La connessione Google Drive non è ancora implementata.").setPositiveButton("OK",null).show()}
     override fun onCreate(state:Bundle?){super.onCreate(state);tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;demo=state?.getBoolean("demo")?:false;restoreSession();render()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putBoolean("demo",demo);super.onSaveInstanceState(out)}
-    private fun switch(i:Int){tab=i;folders.clear();query="";if(accessToken!=null)loadRootFiles();render()}
+    private fun switch(i:Int){tab=i;folders.clear();query="";globalSearch=false;if(accessToken!=null)loadRootFiles();render()}
     private fun fallbackIcon(e:Entry)=txt(when(e.kind){"folder"->"▰";"pdf"->"PDF";"sheet"->"▦";else->"▤"},if(e.kind=="pdf")12f else 25f,true,Color.WHITE).apply{gravity=Gravity.CENTER;background=shape(when(e.kind){"folder"->0xffe6ac25.toInt();"pdf"->0xffe63243.toInt();"sheet"->0xff24985a.toInt();else->0xff3567ee.toInt()},9);layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
     private val thumbnails=object:android.util.LruCache<String,android.graphics.Bitmap>(16*1024*1024){override fun sizeOf(key:String,value:android.graphics.Bitmap)=value.byteCount}
     private val imagePool=java.util.concurrent.Executors.newFixedThreadPool(3)
@@ -333,8 +342,44 @@ class MainActivity : AppCompatActivity() {
             return android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})
         }finally{c.disconnect()}
     }
+    private fun formatSize(n:Long):String=when{n>=1073741824L->String.format(java.util.Locale.ITALY,"%.1f GB",n/1073741824.0);n>=1048576L->String.format(java.util.Locale.ITALY,"%.1f MB",n/1048576.0);n>=1024L->String.format(java.util.Locale.ITALY,"%.1f KB",n/1024.0);else->"$n B"}
+    private fun folderArt()=object:View(this){
+        override fun onDraw(canvas:android.graphics.Canvas){
+            super.onDraw(canvas);canvas.save();canvas.scale(width/100f,height/100f)
+            val p=android.graphics.Paint(3)
+            val path=android.graphics.Path().apply{moveTo(0f,18f);quadTo(0f,5f,13f,5f);lineTo(29f,5f);quadTo(36f,5f,42f,11f);quadTo(46f,14f,53f,14f);lineTo(86f,14f);quadTo(100f,14f,100f,28f);lineTo(100f,84f);quadTo(100f,97f,87f,97f);lineTo(13f,97f);quadTo(0f,97f,0f,84f);close()}
+            p.color=0xffefad00.toInt();canvas.drawPath(path,p)
+            p.color=0xffffe6a0.toInt();canvas.drawRoundRect(8f,25f,92f,65f,4f,4f,p)
+            p.shader=android.graphics.LinearGradient(0f,35f,0f,97f,intArrayOf(0xffffd400.toInt(),0xffffc400.toInt(),0xffd99b00.toInt()),null,android.graphics.Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(0f,36f,100f,97f,10f,10f,p);canvas.restore()
+        }
+    }
+    private fun dateLabel(e:Entry)=e.modified?.let{java.text.SimpleDateFormat("d MMM HH:mm",java.util.Locale.ITALY).format(java.util.Date(it))} ?: ""
+    private fun listEntry(e:Entry):View=col().apply{
+        val line=row().apply{
+            setPadding(dp(10),dp(10),dp(4),dp(10))
+            addView(fileIcon(e))
+            val labels=col().apply{
+                setPadding(dp(18),0,0,0)
+                addView(txt(e.name,19f).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+                addView(row().apply{addView(txt(dateLabel(e),14f,false,muted),LinearLayout.LayoutParams(0,-2,1f));addView(txt(if(e.kind=="folder")"Cartella" else e.detail,14f,false,muted))})
+            }
+            addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+            setOnClickListener{openEntry(e)};setOnLongClickListener{fileMenu(e);true}
+        }
+        addView(line,LinearLayout.LayoutParams(-1,dp(72)))
+        addView(View(this@MainActivity).apply{setBackgroundColor(if(dark)0xff383838.toInt() else 0xffdddddd.toInt())},LinearLayout.LayoutParams(-1,dp(1)).apply{leftMargin=dp(70)})
+    }
+    private fun gridEntry(e:Entry):View=FrameLayout(this).apply{
+        val side=((resources.displayMetrics.widthPixels-dp(64))/4).coerceAtLeast(dp(48))
+        layoutParams=LinearLayout.LayoutParams(-1,side)
+        val art=if(e.kind=="folder")folderArt() else fileIcon(e)
+        addView(art,FrameLayout.LayoutParams(-1,-1))
+        addView(txt(e.name,12f,true,Color.WHITE).apply{setSingleLine(true);ellipsize=android.text.TextUtils.TruncateAt.MIDDLE;setPadding(dp(5),0,dp(5),dp(4));if(e.kind!="folder")setBackgroundColor(0x99000000.toInt())},FrameLayout.LayoutParams(-1,dp(24),Gravity.BOTTOM))
+        contentDescription=e.name;setOnClickListener{openEntry(e)};setOnLongClickListener{fileMenu(e);true}
+    }
     private fun fileIcon(e:Entry):View {
-        if(e.kind=="folder")return navIcon(R.drawable.ic_nav_folder,0xffe6ac25.toInt()).apply{layoutParams=LinearLayout.LayoutParams(dp(42),dp(42));setPadding(dp(3),dp(3),dp(3),dp(3))}
+        if(e.kind=="folder")return folderArt().apply{layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
         if(e.kind!="image")return fallbackIcon(e)
         val frame=FrameLayout(this).apply{layoutParams=LinearLayout.LayoutParams(dp(42),dp(42));background=shape(card,9);clipToOutline=true}
         val image=ImageView(this).apply{scaleType=ImageView.ScaleType.CENTER_CROP;setImageResource(android.R.drawable.ic_menu_gallery)}
@@ -353,7 +398,7 @@ class MainActivity : AppCompatActivity() {
         if(e.id==null){notice();return}
         if(e.kind=="folder"){
             if(folders.isEmpty())folderOrigin=tab
-            folders.add(e);tab=3;query="";loadRootFiles();render();return
+            folders.add(e);tab=3;query="";globalSearch=false;loadRootFiles();render();return
         }
         if(e.kind=="image"){
             val token=accessToken ?: return
@@ -401,16 +446,17 @@ class MainActivity : AppCompatActivity() {
     private fun empty(body:LinearLayout){val p=panel();p.addView(txt(accountLabel?:sessionPrefs.getString("account_email",null)?.let{if(connecting)"Connessione in corso…" else "$it · Da ricollegare"}?:"Nessun account collegato",19f,true));p.addView(txt(if(accountLabel==null)"Accedi a Google Drive per visualizzare i tuoi file." else "Account collegato. Visualizzazione file in preparazione.",14f,false,muted));p.addView(button(if(accountLabel==null)"Collega account Google" else "Gestisci account Google"){accountAction()});p.addView(button("Visualizza anteprima dimostrativa"){demo=true;render()});body.addView(p)}
     private class EntryHolder(val frame:LinearLayout):RecyclerView.ViewHolder(frame)
     private fun files(body:LinearLayout,items:List<Entry>){
-        val filtered=items.filter{it.name.contains(query,true)}
+        val filtered=if(globalSearch)items else items.filter{it.name.contains(query,true)}
         val sorted=when(sortMode){
             1->filtered.sortedWith(compareBy<Entry>{it.kind}.thenBy{it.name.lowercase()})
             2->filtered.sortedBy{e->if(e.size!=null)return@sortedBy e.size/1024.0;val n=e.detail.substringBefore(" ").replace(',','.').toDoubleOrNull()?:0.0;when{e.detail.endsWith("GB")->n*1048576;e.detail.endsWith("MB")->n*1024;e.detail.endsWith("KB")->n;else->0.0}}
             3->filtered.sortedBy{it.modified?:0L}
             else->filtered.sortedBy{it.name.lowercase()}
         }
-        val list=if(ascending)sorted else sorted.reversed()
+        val ordered=if(ascending)sorted else sorted.reversed()
+        val list=ordered.sortedBy{if(it.kind=="folder")0 else 1}
         val recycler=RecyclerView(this).apply {
-            layoutManager=if(grid) GridLayoutManager(this@MainActivity,2) else LinearLayoutManager(this@MainActivity)
+            layoutManager=if(grid) GridLayoutManager(this@MainActivity,4) else LinearLayoutManager(this@MainActivity)
             isNestedScrollingEnabled=false
             adapter=object:RecyclerView.Adapter<EntryHolder>() {
                 override fun getItemCount()=list.size
@@ -420,7 +466,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 override fun onBindViewHolder(holder:EntryHolder,position:Int) {
                     holder.frame.removeAllViews()
-                    holder.frame.addView(entry(list[position],grid).apply { background=shape(card,if(grid)20 else 12) })
+                    holder.frame.addView(if(grid)gridEntry(list[position]) else listEntry(list[position]))
                 }
             }
         }
@@ -434,7 +480,7 @@ class MainActivity : AppCompatActivity() {
         setPadding(dp(9),dp(9),dp(9),dp(9))
     }
     private var settingsOpen=false
-    override fun onBackPressed(){if(settingsOpen){settingsOpen=false;render()}else if(folders.isNotEmpty()){folders.removeAt(folders.lastIndex);if(folders.isEmpty())tab=folderOrigin;query="";loadRootFiles();render()}else super.onBackPressed()}
+    override fun onBackPressed(){if(settingsOpen){settingsOpen=false;render()}else if(globalSearch){switch(3)}else if(folders.isNotEmpty()){folders.removeAt(folders.lastIndex);if(folders.isEmpty())tab=folderOrigin;query="";loadRootFiles();render()}else super.onBackPressed()}
     private fun scrollingHeader(scroll:ScrollView,content:LinearLayout,label:String,icon:Int,description:String,expanded:Float,action:()->Unit){
         val header=FrameLayout(this)
         content.addView(header,LinearLayout.LayoutParams(-1,dp(192)))
@@ -523,7 +569,7 @@ class MainActivity : AppCompatActivity() {
                 if(i==tab)background=shape(if(dark)0xff505050.toInt() else 0xffd5d5d5.toInt(),12)
                 addView(navIcon(listOf(R.drawable.ic_nav_home,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_folder,R.drawable.ic_nav_trash,R.drawable.ic_nav_preview)[i],ink),LinearLayout.LayoutParams(dp(42),dp(56)))
                 addView(txt(label,19f,i==tab,ink),LinearLayout.LayoutParams(0,dp(56),1f))
-                setOnClickListener{d.dismiss();when(i){0,1,2,3->switch(i);5->{demo=!demo;render()};else->notice()}}
+                setOnClickListener{d.dismiss();when(i){0,1,2,3,4->switch(i);5->{demo=!demo;render()};else->notice()}}
             }
             p.addView(item)
         }
@@ -554,7 +600,7 @@ class MainActivity : AppCompatActivity() {
         window.decorView.systemUiVisibility=if(dark)0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val root=FrameLayout(this).apply{setBackgroundColor(bg);isFocusableInTouchMode=true;requestFocus()}
         root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
-        val pageTitle=if(tab==0)"Drive" else if(tab==3)folders.lastOrNull()?.name ?: "I miei file" else tabs[tab]
+        val pageTitle=if(globalSearch)"Ricerca" else if(tab==0)"Drive" else if(tab==3)folders.lastOrNull()?.name ?: "I miei file" else tabs[tab]
         val scroll=ScrollView(this).apply{isFillViewport=true}
         val content=col()
         scrollingHeader(scroll,content,pageTitle,if(folders.isEmpty())R.drawable.ic_nav_menu else R.drawable.ic_nav_back,if(folders.isEmpty())"Apri menu" else "Indietro",42f){if(folders.isEmpty())sideMenu() else onBackPressed()}
@@ -574,8 +620,8 @@ class MainActivity : AppCompatActivity() {
         if(tab==0){
             section(body,"Recenti")
             if(demo){val h=HorizontalScrollView(this);val r=row();listOf(Entry("Tramonto.jpg","Oggi, 09:41","doc"),Entry("Relazione.pdf","Ieri, 17:20","pdf"),Entry("Progetto.docx","Ieri, 16:03","doc")).forEach{e->r.addView(entry(e,true).apply{background=shape(card,20)},LinearLayout.LayoutParams(dp(150),-2).apply{setMargins(0,0,dp(8),0)})};h.addView(r);body.addView(h)}else if(accountLabel!=null){if(filesLoading || filesError!=null || !filesLoaded || realEntries.isEmpty())realFiles(body)else{val h=HorizontalScrollView(this);val r=row();realEntries.forEach{e->r.addView(entry(e,true).apply{background=shape(card,20)},LinearLayout.LayoutParams(dp(150),-2).apply{setMargins(0,0,dp(8),0)})};h.addView(r);body.addView(h)}}else empty(body)
-            section(body,"Accesso rapido");val quick=row();listOf("I miei file","Speciali","Condivisi","Cestino").forEachIndexed{i,s->quick.addView(col().apply{gravity=Gravity.CENTER;background=shape(card,18);setPadding(0,dp(8),0,dp(12));addView(navIcon(listOf(R.drawable.ic_nav_folder,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_trash)[i],ink),LinearLayout.LayoutParams(dp(42),dp(42)));addView(txt(s,13f,true).apply{gravity=Gravity.CENTER});setOnClickListener{when(i){0->switch(3);1->switch(1);2->switch(2);else->notice()}}},LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(3),0,dp(3),0)})};body.addView(quick)
-            section(body,"Archiviazione");val p=panel();p.addView(txt(if(demo)"12,4 GB di 100 GB utilizzati" else "Spazio non disponibile",15f,true));p.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=if(demo)12 else 0;progressTintList=android.content.res.ColorStateList.valueOf(accent)});body.addView(p)
+            section(body,"Accesso rapido");val quick=row();listOf("I miei file","Speciali","Condivisi","Cestino").forEachIndexed{i,s->quick.addView(col().apply{gravity=Gravity.CENTER;background=shape(card,18);setPadding(0,dp(8),0,dp(12));addView(navIcon(listOf(R.drawable.ic_nav_folder,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_trash)[i],ink),LinearLayout.LayoutParams(dp(42),dp(42)));addView(txt(s,13f,true).apply{gravity=Gravity.CENTER});setOnClickListener{when(i){0->switch(3);1->switch(1);2->switch(2);else->switch(4)}}},LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(3),0,dp(3),0)})};body.addView(quick)
+            section(body,"Archiviazione");val p=panel();p.addView(txt(if(demo)"12,4 GB di 100 GB utilizzati" else quotaText,15f,true));p.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=if(demo)12 else quotaPercent;progressTintList=android.content.res.ColorStateList.valueOf(accent)});body.addView(p)
         }else{
             val controls=row()
             controls.addView(txt(sortLabels[sortMode]+(if(ascending)" ↑" else " ↓"),14f,false,muted).apply{
@@ -586,6 +632,7 @@ class MainActivity : AppCompatActivity() {
                 }
             },LinearLayout.LayoutParams(0,-2,1f))
             controls.addView(navIcon(if(grid)R.drawable.ic_view_list else R.drawable.ic_view_grid,ink).apply{setPadding(dp(15),dp(15),dp(15),dp(15));contentDescription=if(grid)"Visualizza elenco" else "Visualizza griglia";setOnClickListener{grid=!grid;render()}},LinearLayout.LayoutParams(dp(48),dp(48)))
+            if(tab==3){body.addView(row().apply{background=shape(if(dark)0xff403c59.toInt() else 0xffe5dcfa.toInt(),24);setPadding(dp(12),dp(8),dp(12),dp(8));addView(button("⌂"){switch(3)});addView(txt(if(globalSearch)"Ricerca: $query" else (listOf("I miei file")+folders.map{it.name}).joinToString(" › "),14f,true,accent).apply{maxLines=2},LinearLayout.LayoutParams(0,-2,1f))})}
             body.addView(controls)
             if(!demo){if(accountLabel!=null)realFiles(body)else empty(body)}else files(body,when(tab){1->listOf(Entry("Vacanze","24 elementi","folder"),Entry("Itinerario.pdf","1,4 MB","pdf"),Entry("Presentazione","3,8 MB","doc"),Entry("Milano.jpg","3,2 MB","doc"));2->listOf(Entry("Progetto condiviso","Condiviso con me","folder"));else->examples})
         }
@@ -612,7 +659,7 @@ class MainActivity : AppCompatActivity() {
                         if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){
                             query=text.toString()
                             (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(windowToken,0)
-                            if(tab!=3){tab=3;folders.clear();loadRootFiles()};render();true
+                            tab=3;folders.clear();globalSearch=query.isNotBlank();loadRootFiles();render();true
                         }else false
                     }
                 },LinearLayout.LayoutParams(0,-1,1f))

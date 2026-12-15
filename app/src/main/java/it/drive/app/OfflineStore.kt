@@ -21,7 +21,47 @@ import com.google.android.gms.common.api.Scope
 
 internal object OfflineStore {
     private const val JOB=360
-    private const val MAX_BYTES=1024L*1024*1024
+    private const val GB=1024L*1024*1024
+    private const val RESERVED_BYTES=2L*GB
+    private val storageLock=Any()
+    val limitOptions=listOf(1,5,10,20,50,0)
+    fun limitGb(c:Context):Int=c.getSharedPreferences("drive_settings",Context.MODE_PRIVATE)
+        .getInt("offline_limit_gb",1).takeIf{it in limitOptions} ?: 1
+    fun limitLabel(c:Context):String=limitGb(c).let{if(it==0)"Illimitato" else "$it GB"}
+    fun setLimit(c:Context,gb:Int){
+        require(gb in limitOptions)
+        c.getSharedPreferences("drive_settings",Context.MODE_PRIVATE).edit().putInt("offline_limit_gb",gb).apply()
+    }
+    private fun limitBytes(c:Context):Long=limitGb(c).let{if(it==0)Long.MAX_VALUE else it*GB}
+    fun usedBytes(c:Context,email:String):Long=synchronized(lock){
+        list(c,email).sumOf{it.file.length()}+pending(c,email).sumOf{it.file.length()}
+    }
+    fun freeBytes(c:Context):Long=c.filesDir.usableSpace.coerceAtLeast(0)
+    private fun logicalRemaining(c:Context,email:String,replaced:Long=0):Long=
+        (limitBytes(c)-(usedBytes(c,email)-replaced).coerceAtLeast(0)).coerceAtLeast(0)
+    private fun checkSpace(c:Context,stage:File,next:Long=0){
+        if((stage.parentFile?.usableSpace ?: 0L) < RESERVED_BYTES+next)
+            throw IOException("Spazio insufficiente: SamDrive mantiene almeno 2 GB liberi sul dispositivo.")
+    }
+    private fun checkQuota(c:Context,email:String,newBytes:Long,replaced:Long=0){
+        if(newBytes>logicalRemaining(c,email,replaced))
+            throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni Drive.")
+    }
+    private fun commitStage(c:Context,stage:File,dest:File){
+        checkSpace(c,stage)
+        // Both paths are inside the private app storage. Never duplicate a large
+        // staged file as a fallback without reserving the extra physical space.
+        if(!stage.renameTo(dest)){
+            checkSpace(c,stage,stage.length())
+            try{
+                stage.inputStream().use{input->dest.outputStream().use{out->
+                    val bytes=ByteArray(65536)
+                    while(true){val n=input.read(bytes);if(n<0)break;checkSpace(c,dest,n.toLong());out.write(bytes,0,n)}
+                }}
+                stage.delete()
+            }catch(e:Exception){dest.delete();throw e}
+        }
+    }
     private val lock=Any()
     data class Saved(val id:String,val name:String,val mime:String,val modified:String,val file:File,val parent:String="",val folder:Boolean=false,val sourceMime:String="")
     data class Pending(val id:String,val name:String,val mime:String,val base:String,val file:File,val operation:String,val target:String="",val nativeReplace:Boolean=false)
@@ -92,7 +132,10 @@ internal object OfflineStore {
         if(mime.startsWith("application/vnd.google-apps."))throw IOException("Formato non disponibile offline: $name")
         return Triple(name,mime.ifBlank{"application/octet-stream"},false)
     }
-    fun save(c:Context,email:String,id:String,token:String,existingOnly:Boolean=false,cancelled:()->Boolean={false},parent:String?=null):Boolean{
+    fun save(c:Context,email:String,id:String,token:String,existingOnly:Boolean=false,cancelled:()->Boolean={false},parent:String?=null):Boolean=synchronized(storageLock){
+        saveInternal(c,email,id,token,existingOnly,cancelled,parent)
+    }
+    private fun saveInternal(c:Context,email:String,id:String,token:String,existingOnly:Boolean,cancelled:()->Boolean,parent:String?):Boolean{
         fun guard(){if(cancelled() || account(c)!=email || !allowed(c))throw IOException("Sincronizzazione sospesa: account o rete non disponibili.")}
         guard()
         val previous=get(c,email,id)
@@ -110,13 +153,15 @@ internal object OfflineStore {
             val conn=connection(token,"files/"+Uri.encode(id)+(if(spec.third)"/export?mimeType="+Uri.encode(spec.second) else "?alt=media&supportsAllDrives=true"))
             try{
                 if(conn.responseCode!=200)throw IOException("Download: HTTP "+conn.responseCode)
-                val available=MAX_BYTES-list(c,email).sumOf{it.file.length()}-pending(c,email).sumOf{it.file.length()}+(previous?.file?.length() ?: 0L)
-                if(available<=0 || conn.contentLengthLong>available)throw IOException("Limite offline di 1 GB raggiunto.")
+                val replaced=previous?.file?.length() ?: 0L
+                val available=logicalRemaining(c,email,replaced)
+                val known=conn.contentLengthLong
+                if(known>=0){checkQuota(c,email,known,replaced);checkSpace(c,staging,known)}
                 conn.inputStream.use{input->staging.outputStream().use{out->
                     val bytes=ByteArray(65536);var count=0L
                     while(true){guard();val n=input.read(bytes);if(n<0)break;count+=n
-                        if(count>available)throw IOException("Limite offline di 1 GB raggiunto.")
-                        out.write(bytes,0,n)
+                        if(count>available)throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni Drive.")
+                        checkSpace(c,staging,n.toLong());out.write(bytes,0,n)
                     }
                 }}
             }finally{conn.disconnect()}
@@ -126,11 +171,12 @@ internal object OfflineStore {
                 val current=get(c,email,id)
                 if(existingOnly && current==null)return false
                 if(current!=previous && (current?.file!=previous?.file))return false
-                if(list(c,email).sumOf{it.file.length()}+pending(c,email).sumOf{it.file.length()}-(current?.file?.length()?:0L)+staging.length()>MAX_BYTES)throw IOException("Limite offline di 1 GB raggiunto.")
+                checkQuota(c,email,staging.length(),current?.file?.length() ?: 0L)
+                checkSpace(c,staging)
                 val d=dir(c,email,id);d.mkdirs()
                 val name="content-"+java.util.UUID.randomUUID().toString()
                 val dest=File(d,name)
-                if(!staging.renameTo(dest)){staging.copyTo(dest);staging.delete()}
+                commitStage(c,staging,dest)
                 val record=JSONObject().put("id",id).put("name",spec.first).put("mime",spec.second).put("modified",version).put("file",name).put("parent",localParent).put("folder",folder).put("sourceMime",j.getString("mimeType"))
                 val atomic=metadata(d);val out=atomic.startWrite()
                 try{out.write(record.toString().toByteArray(Charsets.UTF_8));atomic.finishWrite(out)}
@@ -186,7 +232,10 @@ internal object OfflineStore {
             atomic.finishWrite(out)
         }catch(e:Exception){atomic.failWrite(out);throw e}
     }
-    fun stageEdit(c:Context,email:String,id:String,base:String,uri:Uri,nativeReplace:Boolean=false){
+    fun stageEdit(c:Context,email:String,id:String,base:String,uri:Uri,nativeReplace:Boolean=false)=synchronized(storageLock){
+        stageEditInternal(c,email,id,base,uri,nativeReplace)
+    }
+    private fun stageEditInternal(c:Context,email:String,id:String,base:String,uri:Uri,nativeReplace:Boolean){
         if(uri.scheme!="content")throw IOException("Origine del file non consentita.")
         if(account(c)!=email)throw IOException("Account cambiato.")
         val item=get(c,email,id) ?: throw IOException("Copia offline non disponibile.")
@@ -195,19 +244,21 @@ internal object OfflineStore {
         if(mime!=item.mime && mime!="application/octet-stream")throw IOException("Scegli un file dello stesso formato della copia offline.")
         val stage=File.createTempFile("offline-stage-",".tmp",c.cacheDir)
         try{
+            val available=logicalRemaining(c,email)
+            checkSpace(c,stage)
             val input=c.contentResolver.openInputStream(uri) ?: throw IOException("Impossibile leggere il file modificato.")
             input.use{source->stage.outputStream().use{out->
                 var size=0L;val bytes=ByteArray(65536)
-                while(true){val n=source.read(bytes);if(n<0)break;size+=n;if(size>MAX_BYTES)throw IOException("File troppo grande.");out.write(bytes,0,n)}
+                while(true){if(account(c)!=email)throw IOException("Account cambiato.");val n=source.read(bytes);if(n<0)break;size+=n;if(size>available)throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni Drive.");checkSpace(c,stage,n.toLong());out.write(bytes,0,n)}
             }}
             synchronized(lock){
                 if(account(c)!=email || get(c,email,id)==null)throw IOException("Account o copia non disponibili.")
                 val d=dir(c,email,id)
                 if(readPending(d)!=null)throw IOException("Esiste già una modifica in attesa per questo file.")
-                if(list(c,email).sumOf{it.file.length()}+pending(c,email).sumOf{it.file.length()}+stage.length()>MAX_BYTES)throw IOException("Limite offline di 1 GB raggiunto.")
+                checkQuota(c,email,stage.length());checkSpace(c,stage)
                 val operation=java.util.UUID.randomUUID().toString()
                 val dest=File(d,"edit-"+operation)
-                if(!stage.renameTo(dest)){stage.copyTo(dest);stage.delete()}
+                commitStage(c,stage,dest)
                 try{writePending(d,Pending(id,item.name,item.mime,base,dest,operation,nativeReplace=nativeReplace))}catch(e:Exception){dest.delete();throw e}
             }
         }finally{stage.delete()}

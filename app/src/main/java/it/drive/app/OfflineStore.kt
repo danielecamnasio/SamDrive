@@ -23,7 +23,8 @@ internal object OfflineStore {
     private const val JOB=360
     private const val MAX_BYTES=1024L*1024*1024
     private val lock=Any()
-    data class Saved(val id:String,val name:String,val mime:String,val modified:String,val file:File)
+    data class Saved(val id:String,val name:String,val mime:String,val modified:String,val file:File,val parent:String="",val folder:Boolean=false)
+    data class Pending(val id:String,val name:String,val mime:String,val base:String,val file:File,val operation:String,val target:String="")
     fun account(c:Context)=c.getSharedPreferences("drive_session",Context.MODE_PRIVATE).getString("account_email",null)
     fun key(value:String)=MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
     private fun root(c:Context,email:String)=File(File(c.filesDir,"offline"),key(email))
@@ -32,11 +33,17 @@ internal object OfflineStore {
     private fun read(d:File):Saved?=runCatching{
         val j=JSONObject(metadata(d).readFully().toString(Charsets.UTF_8))
         val f=File(d,j.getString("file"))
-        if(f.parentFile!=d || !f.isFile)null else Saved(j.getString("id"),j.getString("name"),j.getString("mime"),j.getString("modified"),f)
+        if(f.parentFile!=d || !f.isFile)null else Saved(j.getString("id"),j.getString("name"),j.getString("mime"),j.getString("modified"),f,j.optString("parent"),j.optBoolean("folder"))
     }.getOrNull()
     fun list(c:Context,email:String):List<Saved> = synchronized(lock){root(c,email).listFiles()?.filter{it.isDirectory}?.mapNotNull{read(it)}?.sortedBy{it.name.lowercase()} ?: emptyList()}
     fun get(c:Context,email:String,id:String):Saved?=synchronized(lock){read(dir(c,email,id))}
-    fun remove(c:Context,email:String,id:String){synchronized(lock){dir(c,email,id).deleteRecursively()}}
+    fun remove(c:Context,email:String,id:String){synchronized(lock){
+        val all=list(c,email)
+        val ids=hashSetOf(id)
+        do{val before=ids.size;all.filter{it.parent in ids}.forEach{ids.add(it.id)}}while(ids.size>before)
+        if(pending(c,email).any{it.id in ids})throw IOException("Sono presenti modifiche in attesa. Sincronizzale o annullale prima di rimuovere le copie.")
+        ids.forEach{dir(c,email,it).deleteRecursively()}
+    }}
     fun clear(c:Context,email:String){synchronized(lock){root(c,email).deleteRecursively()}}
     fun allowed(c:Context):Boolean{
         val cm=c.getSystemService(ConnectivityManager::class.java)
@@ -51,7 +58,7 @@ internal object OfflineStore {
     fun schedule(c:Context){
         val scheduler=c.getSystemService(JobScheduler::class.java)
         val email=account(c)
-        if(!c.getSharedPreferences("drive_settings",Context.MODE_PRIVATE).getBoolean("offline_auto",true) || email==null || list(c,email).isEmpty()){scheduler.cancel(JOB);return}
+        if(!c.getSharedPreferences("drive_settings",Context.MODE_PRIVATE).getBoolean("offline_auto",true) || email==null || (list(c,email).isEmpty() && pending(c,email).isEmpty())){scheduler.cancel(JOB);return}
         if(scheduler.getPendingJob(JOB)!=null)return
         val job=JobInfo.Builder(JOB,ComponentName(c,OfflineSyncService::class.java))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
@@ -60,14 +67,14 @@ internal object OfflineStore {
         scheduler.schedule(job)
     }
     fun cancel(c:Context){c.getSystemService(JobScheduler::class.java).cancel(JOB)}
-    private fun connection(token:String,path:String):HttpURLConnection{
-        return (URL("https://www.googleapis.com/drive/v3/"+path).openConnection() as HttpURLConnection).apply{
+    private fun connection(token:String,path:String,upload:Boolean=false):HttpURLConnection{
+        return (URL((if(upload)"https://www.googleapis.com/upload/drive/v3/" else "https://www.googleapis.com/drive/v3/")+path).openConnection() as HttpURLConnection).apply{
             connectTimeout=15000;readTimeout=45000;instanceFollowRedirects=false
             setRequestProperty("Authorization","Bearer $token")
         }
     }
     private fun info(token:String,id:String):JSONObject{
-        val conn=connection(token,"files/"+Uri.encode(id)+"?fields=id,name,mimeType,modifiedTime,version,trashed&supportsAllDrives=true")
+        val conn=connection(token,"files/"+Uri.encode(id)+"?fields=id,name,mimeType,modifiedTime,version,trashed,parents&supportsAllDrives=true")
         try{
             if(conn.responseCode!=200)throw IOException("Google Drive: HTTP "+conn.responseCode)
             return JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
@@ -85,7 +92,7 @@ internal object OfflineStore {
         if(mime.startsWith("application/vnd.google-apps."))throw IOException("Formato non disponibile offline: $name")
         return Triple(name,mime.ifBlank{"application/octet-stream"},false)
     }
-    fun save(c:Context,email:String,id:String,token:String,existingOnly:Boolean=false,cancelled:()->Boolean={false}):Boolean{
+    fun save(c:Context,email:String,id:String,token:String,existingOnly:Boolean=false,cancelled:()->Boolean={false},parent:String?=null):Boolean{
         fun guard(){if(cancelled() || account(c)!=email || !allowed(c))throw IOException("Sincronizzazione sospesa: account o rete non disponibili.")}
         guard()
         val previous=get(c,email,id)
@@ -93,14 +100,17 @@ internal object OfflineStore {
         val j=info(token,id)
         if(j.optBoolean("trashed"))throw IOException("Il file si trova nel cestino.")
         val version=j.optString("version").ifBlank{j.optString("modifiedTime")}
-        val spec=format(j.getString("name"),j.getString("mimeType"))
-        if(previous!=null && previous.modified==version && previous.name==spec.first && previous.mime==spec.second)return false
+        val folder=j.getString("mimeType")=="application/vnd.google-apps.folder"
+        val spec=if(folder)Triple(j.getString("name"),j.getString("mimeType"),false) else format(j.getString("name"),j.getString("mimeType"))
+        val localParent=parent ?: previous?.parent.orEmpty()
+        if(previous!=null && previous.modified==version && previous.name==spec.first && previous.mime==spec.second && previous.parent==localParent)return false
         val staging=File.createTempFile("offline-stage-",".tmp",c.cacheDir)
         try{
+            if(!folder){
             val conn=connection(token,"files/"+Uri.encode(id)+(if(spec.third)"/export?mimeType="+Uri.encode(spec.second) else "?alt=media&supportsAllDrives=true"))
             try{
                 if(conn.responseCode!=200)throw IOException("Download: HTTP "+conn.responseCode)
-                val available=MAX_BYTES-list(c,email).sumOf{it.file.length()}+(previous?.file?.length() ?: 0L)
+                val available=MAX_BYTES-list(c,email).sumOf{it.file.length()}-pending(c,email).sumOf{it.file.length()}+(previous?.file?.length() ?: 0L)
                 if(available<=0 || conn.contentLengthLong>available)throw IOException("Limite offline di 1 GB raggiunto.")
                 conn.inputStream.use{input->staging.outputStream().use{out->
                     val bytes=ByteArray(65536);var count=0L
@@ -110,17 +120,18 @@ internal object OfflineStore {
                     }
                 }}
             }finally{conn.disconnect()}
+            }
             synchronized(lock){
                 guard()
                 val current=get(c,email,id)
                 if(existingOnly && current==null)return false
                 if(current!=previous && (current?.file!=previous?.file))return false
-                if(list(c,email).sumOf{it.file.length()}-(current?.file?.length()?:0L)+staging.length()>MAX_BYTES)throw IOException("Limite offline di 1 GB raggiunto.")
+                if(list(c,email).sumOf{it.file.length()}+pending(c,email).sumOf{it.file.length()}-(current?.file?.length()?:0L)+staging.length()>MAX_BYTES)throw IOException("Limite offline di 1 GB raggiunto.")
                 val d=dir(c,email,id);d.mkdirs()
                 val name="content-"+java.util.UUID.randomUUID().toString()
                 val dest=File(d,name)
                 if(!staging.renameTo(dest)){staging.copyTo(dest);staging.delete()}
-                val record=JSONObject().put("id",id).put("name",spec.first).put("mime",spec.second).put("modified",version).put("file",name)
+                val record=JSONObject().put("id",id).put("name",spec.first).put("mime",spec.second).put("modified",version).put("file",name).put("parent",localParent).put("folder",folder)
                 val atomic=metadata(d);val out=atomic.startWrite()
                 try{out.write(record.toString().toByteArray(Charsets.UTF_8));atomic.finishWrite(out)}
                 catch(e:Exception){atomic.failWrite(out);dest.delete();throw e}
@@ -129,11 +140,152 @@ internal object OfflineStore {
             return true
         }finally{staging.delete()}
     }
+    private fun childIds(token:String,parent:String):List<String>{
+        val result=mutableListOf<String>()
+        var page=""
+        do{
+            val q="'"+parent.replace("\\","\\\\").replace("'","\\'")+"' in parents and trashed = false"
+            val conn=connection(token,"files?q="+Uri.encode(q)+"&fields=nextPageToken,files(id)&pageSize=1000"+(if(page.isBlank())"" else "&pageToken="+Uri.encode(page)))
+            try{
+                if(conn.responseCode!=200)throw IOException("Elenco cartella: HTTP "+conn.responseCode)
+                val j=JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
+                val items=j.getJSONArray("files")
+                for(i in 0 until items.length())result.add(items.getJSONObject(i).getString("id"))
+                page=j.optString("nextPageToken")
+            }finally{conn.disconnect()}
+        }while(page.isNotBlank())
+        return result
+    }
+    fun saveTree(c:Context,email:String,id:String,token:String,cancelled:()->Boolean={false},parent:String?=null,visited:MutableSet<String> = hashSetOf(),existingOnly:Boolean=false):Int{
+        if(cancelled() || account(c)!=email || !allowed(c))throw IOException("Sincronizzazione sospesa.")
+        if(!visited.add(id))return 0
+        if(existingOnly && get(c,email,id)==null)return 0
+        var count=if(save(c,email,id,token,existingOnly,cancelled,parent))1 else 0
+        val item=get(c,email,id) ?: return count
+        if(item.folder){
+            var failures=0
+            for(child in childIds(token,id)){
+                if(cancelled() || account(c)!=email || !allowed(c) || get(c,email,id)==null)throw IOException("Sincronizzazione sospesa.")
+                try{count+=saveTree(c,email,child,token,cancelled,id,visited)}catch(e:Exception){failures++}
+            }
+            if(failures>0)throw IOException("$failures elementi della cartella non salvati; quelli completati sono conservati.")
+        }
+        return count
+    }
+    private fun pendingMeta(d:File)=android.util.AtomicFile(File(d,"pending.json"))
+    private fun readPending(d:File):Pending?=runCatching{
+        val j=JSONObject(pendingMeta(d).readFully().toString(Charsets.UTF_8))
+        val f=File(d,j.getString("file"))
+        if(f.parentFile!=d || !f.isFile)null else Pending(j.getString("id"),j.getString("name"),j.getString("mime"),j.getString("base"),f,j.getString("operation"),j.optString("target"))
+    }.getOrNull()
+    fun pending(c:Context,email:String):List<Pending> = synchronized(lock){root(c,email).listFiles()?.filter{it.isDirectory}?.mapNotNull{readPending(it)} ?: emptyList()}
+    private fun writePending(d:File,p:Pending){
+        val atomic=pendingMeta(d);val out=atomic.startWrite()
+        try{
+            out.write(JSONObject().put("id",p.id).put("name",p.name).put("mime",p.mime).put("base",p.base).put("file",p.file.name).put("operation",p.operation).put("target",p.target).toString().toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(out)
+        }catch(e:Exception){atomic.failWrite(out);throw e}
+    }
+    fun stageEdit(c:Context,email:String,id:String,base:String,uri:Uri){
+        if(account(c)!=email)throw IOException("Account cambiato.")
+        val item=get(c,email,id) ?: throw IOException("Copia offline non disponibile.")
+        if(item.folder)throw IOException("Seleziona un file.")
+        val mime=c.contentResolver.getType(uri) ?: item.mime
+        if(mime!=item.mime && mime!="application/octet-stream")throw IOException("Scegli un file dello stesso formato della copia offline.")
+        val stage=File.createTempFile("offline-stage-",".tmp",c.cacheDir)
+        try{
+            val input=c.contentResolver.openInputStream(uri) ?: throw IOException("Impossibile leggere il file modificato.")
+            input.use{source->stage.outputStream().use{out->
+                var size=0L;val bytes=ByteArray(65536)
+                while(true){val n=source.read(bytes);if(n<0)break;size+=n;if(size>MAX_BYTES)throw IOException("File troppo grande.");out.write(bytes,0,n)}
+            }}
+            synchronized(lock){
+                if(account(c)!=email || get(c,email,id)==null)throw IOException("Account o copia non disponibili.")
+                val d=dir(c,email,id)
+                if(readPending(d)!=null)throw IOException("Esiste già una modifica in attesa per questo file.")
+                if(list(c,email).sumOf{it.file.length()}+pending(c,email).sumOf{it.file.length()}+stage.length()>MAX_BYTES)throw IOException("Limite offline di 1 GB raggiunto.")
+                val operation=java.util.UUID.randomUUID().toString()
+                val dest=File(d,"edit-"+operation)
+                if(!stage.renameTo(dest)){stage.copyTo(dest);stage.delete()}
+                try{writePending(d,Pending(id,item.name,item.mime,base,dest,operation))}catch(e:Exception){dest.delete();throw e}
+            }
+        }finally{stage.delete()}
+    }
+    fun discardEdit(c:Context,email:String,id:String){
+        synchronized(lock){
+            val d=dir(c,email,id);val p=readPending(d) ?: return
+            if(p.target.isNotBlank())throw IOException("Invio già iniziato. Riprova la sincronizzazione per confermare il risultato.")
+            pendingMeta(d).delete();p.file.delete()
+        }
+    }
+    // Local edits always become separate versions: Drive does not document a reliable
+    // atomic compare-and-swap for media updates. A pre-generated ID makes retries safe.
+    private val pushLock=Any()
+    private fun pushEdit(c:Context,email:String,token:String,initial:Pending,cancelled:()->Boolean):Boolean=synchronized(pushLock){
+        fun guard(){if(cancelled() || account(c)!=email || !allowed(c))throw IOException("Sincronizzazione sospesa.")}
+        guard()
+        val d=dir(c,email,initial.id)
+        var p=synchronized(lock){readPending(d)} ?: return@synchronized false
+        if(p.operation!=initial.operation)return@synchronized false
+        val remote=runCatching{info(token,p.id)}.getOrNull()
+        val conflict=remote==null || remote.optBoolean("trashed") || remote.optString("version").ifBlank{remote.optString("modifiedTime")}!=p.base
+        if(p.target.isBlank()){
+            val conn=connection(token,"files/generateIds?count=1&space=drive&type=files")
+            val generated=try{
+                if(conn.responseCode!=200)throw IOException("Impossibile preparare la copia: HTTP "+conn.responseCode)
+                JSONObject(conn.inputStream.bufferedReader().use{it.readText()}).getJSONArray("ids").getString(0)
+            }finally{conn.disconnect()}
+            synchronized(lock){
+                guard()
+                if(readPending(d)?.operation!=p.operation)throw IOException("Modifica non disponibile.")
+                p=p.copy(target=generated);writePending(d,p)
+            }
+        }
+        val suffix=if(conflict)" (conflitto offline)" else " (modifica offline)"
+        val dot=p.name.lastIndexOf('.').takeIf{it>0} ?: -1
+        val name=if(dot>0)p.name.substring(0,dot)+suffix+p.name.substring(dot) else p.name+suffix
+        val json=JSONObject().put("id",p.target).put("name",name).put("mimeType",p.mime).put("appProperties",JSONObject().put("samdriveOfflineEdit",p.operation))
+        // Preserve the original and publish into My Drive; no inherited sharing changes.
+        val boundary="samdrive_"+java.util.UUID.randomUUID().toString()
+        val prefix=("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$json\r\n--$boundary\r\nContent-Type: "+p.mime+"\r\n\r\n").toByteArray(Charsets.UTF_8)
+        val tail="\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+        val conn=connection(token,"files?uploadType=multipart&fields=id",true)
+        try{
+            conn.requestMethod="POST";conn.doOutput=true;conn.setRequestProperty("Content-Type","multipart/related; boundary=$boundary")
+            conn.setFixedLengthStreamingMode(prefix.size.toLong()+p.file.length()+tail.size)
+            p.file.inputStream().use{source->conn.outputStream.use{out->
+                out.write(prefix);val bytes=ByteArray(65536)
+                while(true){guard();val n=source.read(bytes);if(n<0)break;out.write(bytes,0,n)}
+                out.write(tail)
+            }}
+            val code=conn.responseCode
+            if(code==409){
+                val verify=connection(token,"files/"+Uri.encode(p.target)+"?fields=appProperties,trashed")
+                try{
+                    if(verify.responseCode!=200)throw IOException("Impossibile verificare il caricamento precedente.")
+                    val j=JSONObject(verify.inputStream.bufferedReader().use{it.readText()})
+                    if(j.optBoolean("trashed") || j.optJSONObject("appProperties")?.optString("samdriveOfflineEdit")!=p.operation)throw IOException("Conflitto identificativo.")
+                }finally{verify.disconnect()}
+            }else if(code !in 200..299)throw IOException("Caricamento modifica: HTTP $code")
+        }finally{conn.disconnect()}
+        synchronized(lock){
+            if(readPending(d)?.operation==p.operation){pendingMeta(d).delete();p.file.delete()}
+        }
+        true
+    }
     fun sync(c:Context,email:String,token:String,cancelled:()->Boolean={false}):Pair<Int,Int>{
         var updated=0;var failed=0
-        for(item in list(c,email)){
+        for(edit in pending(c,email)){
             if(cancelled() || !allowed(c) || account(c)!=email)break
-            runCatching{save(c,email,item.id,token,true,cancelled)}.onSuccess{if(it)updated++}.onFailure{failed++}
+            runCatching{pushEdit(c,email,token,edit,cancelled)}.onSuccess{if(it)updated++}.onFailure{failed++}
+        }
+        val visited=hashSetOf<String>()
+        val snapshot=list(c,email)
+        val ids=snapshot.map{it.id}.toHashSet()
+        for(item in snapshot.filter{it.parent !in ids}+snapshot){
+            if(cancelled() || !allowed(c) || account(c)!=email)break
+            if(item.id in visited)continue
+            runCatching{saveTree(c,email,item.id,token,cancelled,visited=visited,existingOnly=true)}.onSuccess{updated+=it}.onFailure{failed++}
         }
         return updated to failed
     }
@@ -142,7 +294,7 @@ class OfflineSyncService:JobService(){
     @Volatile private var generation=0
     override fun onStartJob(params:JobParameters):Boolean{
         val email=OfflineStore.account(this) ?: return false
-        if(!getSharedPreferences("drive_settings",MODE_PRIVATE).getBoolean("offline_auto",true) || !OfflineStore.allowed(this) || OfflineStore.list(this,email).isEmpty())return false
+        if(!getSharedPreferences("drive_settings",MODE_PRIVATE).getBoolean("offline_auto",true) || !OfflineStore.allowed(this) || (OfflineStore.list(this,email).isEmpty() && OfflineStore.pending(this,email).isEmpty()))return false
         val gen=++generation
         val request=AuthorizationRequest.builder().setAccount(android.accounts.Account(email,"com.google"))
             .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive"))).build()

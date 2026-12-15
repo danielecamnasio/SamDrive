@@ -74,10 +74,10 @@ internal object OfflineStore {
         }
     }
     private fun info(token:String,id:String):JSONObject{
-        val conn=connection(token,"files/"+Uri.encode(id)+"?fields=id,name,mimeType,modifiedTime,version,trashed,parents&supportsAllDrives=true")
+        val conn=connection(token,"files/"+Uri.encode(id)+"?fields=id,name,mimeType,modifiedTime,version,trashed,parents,headRevisionId,md5Checksum,appProperties,capabilities(canEdit)&supportsAllDrives=true")
         try{
             if(conn.responseCode!=200)throw IOException("Google Drive: HTTP "+conn.responseCode)
-            return JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
+            return JSONObject(conn.inputStream.bufferedReader().use{it.readText()}).apply{conn.getHeaderField("ETag")?.let{put("_etag",it)}}
         }finally{conn.disconnect()}
     }
     private fun format(name:String,mime:String):Triple<String,String,Boolean>{
@@ -218,8 +218,72 @@ internal object OfflineStore {
             pendingMeta(d).delete();p.file.delete()
         }
     }
-    // Local edits always become separate versions: Drive does not document a reliable
-    // atomic compare-and-swap for media updates. A pre-generated ID makes retries safe.
+    // Drive binary files can be updated by ID. Preserve the prior revision and
+    // use a conditional header when available; the version check is best effort.
+    private fun versionOf(j:JSONObject)=j.optString("version").ifBlank{j.optString("modifiedTime")}
+    private fun checksum(file:File):String{
+        val digest=MessageDigest.getInstance("MD5")
+        file.inputStream().use{input->
+            val bytes=ByteArray(65536)
+            while(true){val n=input.read(bytes);if(n<0)break;digest.update(bytes,0,n)}
+        }
+        return digest.digest().joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
+    }
+    private fun pinRevision(token:String,id:String,revision:String):Boolean{
+        val conn=connection(token,"files/"+Uri.encode(id)+"/revisions/"+Uri.encode(revision))
+        try{
+            conn.requestMethod="PATCH";conn.doOutput=true
+            conn.setRequestProperty("Content-Type","application/json; charset=UTF-8")
+            conn.outputStream.use{it.write("{\"keepForever\":true}".toByteArray(Charsets.UTF_8))}
+            val code=conn.responseCode
+            if(code==403 || code==404 || code==400)return false
+            if(code !in 200..299)throw IOException("Protezione revisione: HTTP $code")
+            return true
+        }finally{conn.disconnect()}
+    }
+    private fun updateOriginal(token:String,p:Pending,remote:JSONObject,guard:()->Unit):Boolean{
+        val mime=remote.optString("mimeType")
+        if(remote.optBoolean("trashed") || mime.startsWith("application/vnd.google-apps.") ||
+            mime!=p.mime || remote.optJSONObject("capabilities")?.optBoolean("canEdit")!=true ||
+            versionOf(remote)!=p.base)return false
+        val head=remote.optString("headRevisionId")
+        if(head.isBlank())return false
+        guard()
+        if(!pinRevision(token,p.id,head))return false
+        val latest=info(token,p.id)
+        if(latest.optBoolean("trashed") || versionOf(latest)!=p.base || latest.optString("headRevisionId")!=head ||
+            latest.optJSONObject("capabilities")?.optBoolean("canEdit")!=true)return false
+        guard()
+        val boundary="samdrive_"+java.util.UUID.randomUUID().toString()
+        val metadata=JSONObject().put("appProperties",JSONObject().put("samdriveOfflineEdit",p.operation))
+        val prefix=("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$metadata\r\n--$boundary\r\nContent-Type: "+p.mime+"\r\n\r\n").toByteArray(Charsets.UTF_8)
+        val tail="\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+        val conn=connection(token,"files/"+Uri.encode(p.id)+"?uploadType=multipart&supportsAllDrives=true&fields=id,version,md5Checksum,appProperties",true)
+        try{
+            conn.requestMethod="PATCH";conn.doOutput=true
+            conn.setRequestProperty("Content-Type","multipart/related; boundary=$boundary")
+            latest.optString("_etag").takeIf{it.isNotBlank() && !it.startsWith("W/")}?.let{conn.setRequestProperty("If-Match",it)}
+            conn.setFixedLengthStreamingMode(prefix.size.toLong()+p.file.length()+tail.size)
+            p.file.inputStream().use{source->conn.outputStream.use{out->
+                out.write(prefix);val bytes=ByteArray(65536)
+                while(true){guard();val n=source.read(bytes);if(n<0)break;out.write(bytes,0,n)}
+                out.write(tail)
+            }}
+            val code=conn.responseCode
+            if(code==409 || code==412 || code==403 || code==404)return false
+            if(code !in 200..299)throw IOException("Aggiornamento originale: HTTP $code")
+            val result=JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
+            if(result.optString("id")!=p.id || result.optJSONObject("appProperties")?.optString("samdriveOfflineEdit")!=p.operation ||
+                !result.optString("md5Checksum").equals(checksum(p.file),true))throw IOException("Aggiornamento da verificare alla prossima sincronizzazione.")
+            return true
+        }finally{conn.disconnect()}
+    }
+    private fun completeEdit(d:File,p:Pending){
+        synchronized(lock){
+            if(readPending(d)?.operation==p.operation){pendingMeta(d).delete();p.file.delete()}
+        }
+    }
+    // A pre-generated ID makes separate conflict-copy retries safe.
     private val pushLock=Any()
     private fun pushEdit(c:Context,email:String,token:String,initial:Pending,cancelled:()->Boolean):Boolean=synchronized(pushLock){
         fun guard(){if(cancelled() || account(c)!=email || !allowed(c))throw IOException("Sincronizzazione sospesa.")}
@@ -228,7 +292,17 @@ internal object OfflineStore {
         var p=synchronized(lock){readPending(d)} ?: return@synchronized false
         if(p.operation!=initial.operation)return@synchronized false
         val remote=runCatching{info(token,p.id)}.getOrNull()
-        val conflict=remote==null || remote.optBoolean("trashed") || remote.optString("version").ifBlank{remote.optString("modifiedTime")}!=p.base
+        val conflict=remote==null || remote.optBoolean("trashed") || versionOf(remote)!=p.base
+        if(p.target.isBlank() && remote!=null){
+            // A previous upload may have succeeded before the connection dropped.
+            if(remote.optJSONObject("appProperties")?.optString("samdriveOfflineEdit")==p.operation &&
+                remote.optString("md5Checksum").equals(checksum(p.file),true) && !remote.optBoolean("trashed")){
+                completeEdit(d,p);return@synchronized true
+            }
+            if(!conflict && updateOriginal(token,p,remote,::guard)){
+                completeEdit(d,p);return@synchronized true
+            }
+        }
         if(p.target.isBlank()){
             val conn=connection(token,"files/generateIds?count=1&space=drive&type=files")
             val generated=try{
@@ -268,9 +342,7 @@ internal object OfflineStore {
                 }finally{verify.disconnect()}
             }else if(code !in 200..299)throw IOException("Caricamento modifica: HTTP $code")
         }finally{conn.disconnect()}
-        synchronized(lock){
-            if(readPending(d)?.operation==p.operation){pendingMeta(d).delete();p.file.delete()}
-        }
+        completeEdit(d,p)
         true
     }
     fun sync(c:Context,email:String,token:String,cancelled:()->Boolean={false}):Pair<Int,Int>{

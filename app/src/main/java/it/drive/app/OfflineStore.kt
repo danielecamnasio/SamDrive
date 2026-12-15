@@ -51,7 +51,7 @@ internal object OfflineStore {
     fun schedule(c:Context){
         val scheduler=c.getSystemService(JobScheduler::class.java)
         val email=account(c)
-        if(email==null || list(c,email).isEmpty()){scheduler.cancel(JOB);return}
+        if(!c.getSharedPreferences("drive_settings",Context.MODE_PRIVATE).getBoolean("offline_auto",true) || email==null || list(c,email).isEmpty()){scheduler.cancel(JOB);return}
         if(scheduler.getPendingJob(JOB)!=null)return
         val job=JobInfo.Builder(JOB,ComponentName(c,OfflineSyncService::class.java))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
@@ -142,7 +142,7 @@ class OfflineSyncService:JobService(){
     @Volatile private var generation=0
     override fun onStartJob(params:JobParameters):Boolean{
         val email=OfflineStore.account(this) ?: return false
-        if(!OfflineStore.allowed(this) || OfflineStore.list(this,email).isEmpty())return false
+        if(!getSharedPreferences("drive_settings",MODE_PRIVATE).getBoolean("offline_auto",true) || !OfflineStore.allowed(this) || OfflineStore.list(this,email).isEmpty())return false
         val gen=++generation
         val request=AuthorizationRequest.builder().setAccount(android.accounts.Account(email,"com.google"))
             .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive"))).build()
@@ -152,7 +152,7 @@ class OfflineSyncService:JobService(){
                     val token=result.accessToken
                     if(result.hasResolution() || token.isNullOrBlank()){jobFinished(params,false)}
                     else Thread{
-                        runCatching{OfflineStore.sync(this,email,token){gen!=generation}}
+                        runCatching{OfflineStore.sync(this,email,token){gen!=generation || !getSharedPreferences("drive_settings",MODE_PRIVATE).getBoolean("offline_auto",true)}}
                         android.os.Handler(mainLooper).post{if(gen==generation)jobFinished(params,false)}
                     }.start()
                 }

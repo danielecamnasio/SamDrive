@@ -1032,7 +1032,7 @@ class MainActivity : AppCompatActivity() {
                     operationBusy=false
                     if(!isFinishing && !isDestroyed){
                         d.dismiss()
-                        result.onSuccess{operationMessage("Modifica offline","Modifica conservata. Verrà caricata come versione separata alla prossima sincronizzazione.")}
+                        result.onSuccess{operationMessage("Modifica offline","Modifica conservata. Alla prossima sincronizzazione verrà aggiornato il file originale se compatibile e invariato; in caso di conflitto verrà creata una copia separata.")}
                             .onFailure{operationMessage("Modifica offline",it.message?:"Errore")}
                     }
                 }
@@ -1879,7 +1879,7 @@ class MainActivity : AppCompatActivity() {
         val local=group()
         item(local,"File e cartelle offline",offlineItems().size.toString()+" elementi · "+formatSize(offlineItems().sumOf{it.file.length()})+" / 1 GB"){showOffline()}
         line(local)
-        item(local,"Modifiche offline", (offlineAccount()?.let{OfflineStore.pending(this,it).size} ?: 0).toString()+" in attesa · versioni separate"){showOffline()}
+        item(local,"Modifiche offline", (offlineAccount()?.let{OfflineStore.pending(this,it).size} ?: 0).toString()+" in attesa · sincronizzazione bidirezionale"){showOffline()}
         line(local)
         item(local,"Rimuovi copie offline","Non elimina gli originali su Google Drive"){clearOffline()}
         line(local)
@@ -1902,7 +1902,7 @@ class MainActivity : AppCompatActivity() {
         item(info,"Informazioni su Drive"){val version=packageManager.getPackageInfo(packageName,0);AlertDialog.Builder(this).setTitle("Drive").setMessage("Versione "+version.versionName+" · Build "+version.longVersionCode).setPositiveButton("OK",null).show()}
         line(info)
         item(info,"Privacy","Dati e autorizzazioni"){
-            operationMessage("Privacy","SamDrive usa l'autorizzazione Google Drive per visualizzare e gestire i file, le cartelle e i permessi richiesti. Il token è mantenuto in memoria; l'indirizzo dell'account, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app. Le modifiche in attesa vengono inviate a Google Drive secondo le preferenze di rete. La scansione usa Google Play Services. Quando scegli una app esterna, questa riceve solo il file o link condiviso. SamDrive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure revocare l'accesso dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
+            operationMessage("Privacy","SamDrive usa l'autorizzazione Google Drive per visualizzare e gestire i file, le cartelle e i permessi richiesti. Il token è mantenuto in memoria; l'indirizzo dell'account, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app. Le modifiche in attesa vengono sincronizzate con Google Drive secondo le preferenze di rete. Per i file compatibili viene aggiornato l’originale, conservando la revisione precedente; in caso di conflitto o formato non compatibile viene creata una copia separata. La scansione usa Google Play Services. Quando scegli una app esterna, questa riceve solo il file o link condiviso. SamDrive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure revocare l'accesso dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
         }
         body.addView(info)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)

@@ -1074,7 +1074,8 @@ class MainActivity : AppCompatActivity() {
         }
         val p=col().apply{
             id=12345
-            background=shape(if(dark)0xff383838.toInt() else 0xffededed.toInt(),18)
+            background=shape(if(dark)0xe6333333.toInt() else 0xe6e6e6e6.toInt(),24)
+            clipToOutline=true
             setPadding(dp(16),dp(16),dp(16),dp(24))
         }
         val header=row().apply{gravity=Gravity.END}
@@ -1084,7 +1085,7 @@ class MainActivity : AppCompatActivity() {
         entries.forEachIndexed{i,(symbol,label)->
             val item=row().apply{
                 setPadding(dp(14),0,dp(12),0)
-                if(i==tab)background=shape(if(dark)0xff505050.toInt() else 0xffd5d5d5.toInt(),12)
+                if(i==tab)background=shape(if(dark)0xcc505050.toInt() else 0xccd5d5d5.toInt(),12)
                 addView(navIcon(listOf(R.drawable.ic_nav_home,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_folder,R.drawable.ic_nav_trash,R.drawable.ic_nav_preview)[i],ink),LinearLayout.LayoutParams(dp(42),dp(56)))
                 addView(txt(label,19f,i==tab,ink),LinearLayout.LayoutParams(0,dp(56),1f))
                 setOnClickListener{d.dismiss();when(i){0,1,2,3,4->switch(i);5->{demo=!demo;render()};else->notice()}}
@@ -1092,12 +1093,14 @@ class MainActivity : AppCompatActivity() {
             p.addView(item)
         }
         val bars=windowManager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-        p.setPadding(dp(16),bars.top+dp(8),dp(16),bars.bottom+dp(24))
-        d.setContentView(p)
+        p.setPadding(dp(16),bars.top+dp(8),dp(16),dp(16))
+        val wrapper=FrameLayout(this)
+        wrapper.addView(p,FrameLayout.LayoutParams(-1,-1).apply{bottomMargin=bars.bottom+dp(12)})
+        d.setContentView(wrapper)
         d.window?.apply{
             setBackgroundDrawableResource(android.R.color.transparent)
             addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(0.55f)
+            setDimAmount(0.10f)
             setGravity(Gravity.LEFT or Gravity.TOP)
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(this,false)
             addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)

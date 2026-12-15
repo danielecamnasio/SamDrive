@@ -1071,7 +1071,7 @@ class MainActivity : AppCompatActivity() {
         val scroll=ScrollView(this).apply{addView(p)}
         val d=AlertDialog.Builder(this).setTitle(current?.name ?: "Disponibili offline").setView(scroll).setPositiveButton("Chiudi",null).create()
         if(parent!=null)p.addView(button("‹ Cartella superiore"){d.dismiss();showOffline(current?.parent?.takeIf{it in ids})})
-        p.addView(txt(formatSize(all.sumOf{it.file.length()}+pending.sumOf{it.file.length()})+" di 1 GB · "+pending.size+" modifiche in attesa",14f,false,muted))
+        p.addView(txt(formatSize(all.sumOf{it.file.length()}+pending.sumOf{it.file.length()})+" / "+OfflineStore.limitLabel(this)+" · "+pending.size+" modifiche in attesa",14f,false,muted))
         if(items.isEmpty())p.addView(txt("Nessun elemento in questa cartella.",16f))
         for(item in items){
             val edit=pending.firstOrNull{it.id==item.id}
@@ -1890,7 +1890,25 @@ class MainActivity : AppCompatActivity() {
         body.addView(sync)
         heading("Archiviazione locale")
         val local=group()
-        item(local,"File e cartelle offline",offlineItems().size.toString()+" elementi · "+formatSize(offlineItems().sumOf{it.file.length()})+" / 1 GB"){showOffline()}
+        val offlineUsed=offlineAccount()?.let{OfflineStore.usedBytes(this,it)} ?: 0L
+        item(local,"Limite archiviazione offline",OfflineStore.limitLabel(this)+" · "+formatSize(OfflineStore.freeBytes(this))+" liberi sul dispositivo"){
+            val choices=OfflineStore.limitOptions.map{if(it==0)"Illimitato (spazio disponibile)" else "$it GB"}.toTypedArray()
+            val current=OfflineStore.limitOptions.indexOf(OfflineStore.limitGb(this))
+            AlertDialog.Builder(this).setTitle("Limite archiviazione offline")
+                .setSingleChoiceItems(choices,current){dialog,index->
+                    val gb=OfflineStore.limitOptions[index]
+                    OfflineStore.setLimit(this,gb)
+                    dialog.dismiss()
+                    if(gb!=0 && offlineUsed>gb*1024L*1024*1024){
+                        operationMessage("Archiviazione offline","Lo spazio già occupato supera il nuovo limite. I file esistenti vengono conservati; i nuovi salvataggi sono limitati finché non liberi spazio o aumenti il limite.")
+                    }
+                    settings()
+                }.setNegativeButton("Annulla",null).show()
+        }
+        line(local)
+        item(local,"Riserva spazio dispositivo","Almeno 2 GB liberi · protezione automatica"){operationMessage("Riserva spazio","SamDrive controlla lo spazio libero prima e durante i salvataggi offline. Anche con il limite illimitato, la sincronizzazione si interrompe se lo spazio residuo scende sotto 2 GB.")}
+        line(local)
+        item(local,"File e cartelle offline",offlineItems().size.toString()+" elementi · "+formatSize(offlineUsed)+" / "+OfflineStore.limitLabel(this)){showOffline()}
         line(local)
         item(local,"Modifiche offline", (offlineAccount()?.let{OfflineStore.pending(this,it).size} ?: 0).toString()+" in attesa · sincronizzazione bidirezionale"){showOffline()}
         line(local)

@@ -216,7 +216,37 @@ class MainActivity : AppCompatActivity() {
     private fun cancelSelection(){selecting=false;selected.clear();render()}
     private fun toggleSelection(e:Entry){selecting=true;if(!selected.add(e))selected.remove(e);render()}
     private fun tapEntry(e:Entry){if(selecting || tab==4)toggleSelection(e) else openEntry(e)}
-    private fun selectionMark(e:Entry)=txt(if(e in selected)"✓" else "○",24f,true,if(e in selected)accent else muted).apply{gravity=Gravity.CENTER;contentDescription=if(e in selected)"Selezionato" else "Non selezionato"}
+    private fun selectionMark(e:Entry)=selectionCircle(e in selected)
+    private fun selectionCircle(checked:Boolean):View=object:View(this){
+        private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        init{contentDescription=if(checked)"Selezionato" else "Non selezionato";minimumWidth=dp(28);minimumHeight=dp(28)}
+        override fun onDraw(canvas:android.graphics.Canvas){
+            super.onDraw(canvas)
+            val scale=minOf(width,height,dp(22))/24f
+            if(scale<=0f)return
+            canvas.save()
+            canvas.translate((width-24*scale)/2,(height-24*scale)/2)
+            canvas.scale(scale,scale)
+            paint.strokeCap=android.graphics.Paint.Cap.ROUND
+            paint.strokeJoin=android.graphics.Paint.Join.ROUND
+            if(checked){
+                paint.style=android.graphics.Paint.Style.FILL
+                paint.color=accent
+                canvas.drawCircle(12f,12f,11.5f,paint)
+                paint.style=android.graphics.Paint.Style.STROKE
+                paint.strokeWidth=2.3f
+                paint.color=Color.BLACK
+                val tick=android.graphics.Path().apply{moveTo(6.5f,12f);lineTo(10.3f,15.7f);lineTo(17.5f,8.2f)}
+                canvas.drawPath(tick,paint)
+            }else{
+                paint.style=android.graphics.Paint.Style.STROKE
+                paint.strokeWidth=1.8f
+                paint.color=if(dark)0xff696969.toInt() else 0xff777777.toInt()
+                canvas.drawCircle(12f,12f,10.8f,paint)
+            }
+            canvas.restore()
+        }
+    }
     private fun actionIcon(index:Int):View=object:View(this){
         private val pen=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
             color=accent;style=android.graphics.Paint.Style.STROKE;strokeWidth=1.8f
@@ -542,9 +572,19 @@ class MainActivity : AppCompatActivity() {
     private fun deleteEntries(entries:List<Entry>)=mutateEntries("Eliminazione definitiva",entries){token,e->
         driveJson(token,filePath(e.id!!),"DELETE")
     }
+    private val TRASH_FILTER="trashed = true and 'me' in owners"
     private fun emptyTrash(){
         confirmOperation("Svuota cestino","Eliminare definitivamente tutti i file di tua proprietà nel cestino Google Drive? L'operazione è irreversibile."){
-            runDriveOperation("Svuota cestino"){token->driveJson(token,"files/trash","DELETE");"Cestino svuotato"}
+            runDriveOperation("Svuota cestino",onSuccess={
+                accountLabel?.let{email->saveListing(email,OfflineStore.key(email+"\n4\nroot\n"),emptyList())}
+                if(tab==4 && !globalSearch){realEntries=emptyList();visibleEntries=emptyList();listingCached=false;filesLoaded=true;folderCounts.clear()}
+            }){token->
+                driveJson(token,"files/trash","DELETE")
+                var remaining=findDriveFiles(token,TRASH_FILTER,"id").size
+                repeat(2){if(remaining>0){Thread.sleep(500);remaining=findDriveFiles(token,TRASH_FILTER,"id").size}}
+                if(remaining>0)throw java.io.IOException("Google Drive segnala ancora $remaining elementi nel cestino. Aggiorna l’elenco e riprova.")
+                "Cestino svuotato"
+            }
         }
     }
     private fun setStarred(entries:List<Entry>,starred:Boolean)=mutateEntries("Speciali",entries){token,e->
@@ -749,7 +789,7 @@ class MainActivity : AppCompatActivity() {
             else->"Errore Google Drive ($code)"
         })
     }
-    private fun runDriveOperation(title:String,refresh:Boolean=true,transfer:Boolean=false,work:(String)->String){
+    private fun runDriveOperation(title:String,refresh:Boolean=true,transfer:Boolean=false,onSuccess:(()->Unit)?=null,work:(String)->String){
         val token=accessToken
         val email=accountLabel
         if(token==null || email==null){operationMessage(title,"Collega un account Google Drive.");return}
@@ -785,6 +825,7 @@ class MainActivity : AppCompatActivity() {
                 if(!isFinishing && !isDestroyed){
                     progress.dismiss()
                     if(accountLabel==email){
+                        if(result.isSuccess)onSuccess?.invoke()
                         if(refresh){selecting=false;selected.clear();loadRootFiles();render()}
                         result.onSuccess{Toast.makeText(this,it,Toast.LENGTH_SHORT).show()}
                             .onFailure{operationMessage(title,if(state?.cancelled==true)"Trasferimento annullato. I file già completati sono conservati." else it.message?:"Operazione non riuscita")}
@@ -1238,7 +1279,7 @@ class MainActivity : AppCompatActivity() {
         val currentTab=tab
         val parent=folders.lastOrNull()?.id ?: "root"
         val escaped=query.replace("\\","\\\\").replace("'","\\'")
-        val filter=if(globalSearch && query.isNotBlank())"trashed = false and name contains '$escaped'" else when(currentTab){0->"trashed = false and mimeType != 'application/vnd.google-apps.folder'";1->"trashed = false and starred = true";2->"trashed = false and sharedWithMe = true";4->"trashed = true";else->"'$parent' in parents and trashed = false"}
+        val filter=if(globalSearch && query.isNotBlank())"trashed = false and name contains '$escaped'" else when(currentTab){0->"trashed = false and mimeType != 'application/vnd.google-apps.folder'";1->"trashed = false and starred = true";2->"trashed = false and sharedWithMe = true";4->TRASH_FILTER;else->"'$parent' in parents and trashed = false"}
         filesLoading=true;filesError=null
         Thread {
             try{
@@ -1424,7 +1465,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener{tapEntry(e)};setOnLongClickListener{toggleSelection(e);true}
         }
         addView(line,LinearLayout.LayoutParams(-1,dp(72)))
-        addView(View(this@MainActivity).apply{setBackgroundColor(if(dark)0xff383838.toInt() else 0xffdddddd.toInt())},LinearLayout.LayoutParams(-1,dp(1)).apply{leftMargin=dp(70)})
+        addView(View(this@MainActivity).apply{setBackgroundColor(if(dark)0xff383838.toInt() else 0xffdddddd.toInt())},LinearLayout.LayoutParams(-1,dp(1)).apply{leftMargin=dp(if(selecting)112 else 70)})
     }
     private fun gridEntry(e:Entry):View=FrameLayout(this).apply{
         val side=((resources.displayMetrics.widthPixels-dp(64))/4).coerceAtLeast(dp(48))
@@ -1785,7 +1826,7 @@ class MainActivity : AppCompatActivity() {
     private fun entry(e:Entry,compact:Boolean=false):LinearLayout{
         val r=if(compact)col() else row();r.setPadding(dp(8),dp(10),dp(8),dp(10));r.addView(fileIcon(e))
         val t=col().apply{setPadding(dp(12),0,0,0);addView(txt(e.name,15f,true));addView(txt(e.detail,13f,false,muted))}
-        r.addView(t,if(compact)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f));if(selecting)r.addView(selectionMark(e));r.setOnClickListener{tapEntry(e)};r.setOnLongClickListener{toggleSelection(e);true};return r
+        r.addView(t,if(compact)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f));if(selecting)r.addView(selectionMark(e),LinearLayout.LayoutParams(dp(28),dp(28)));r.setOnClickListener{tapEntry(e)};r.setOnLongClickListener{toggleSelection(e);true};return r
     }
     private fun empty(body:LinearLayout){val p=panel();p.addView(txt(accountLabel?:sessionPrefs.getString("account_email",null)?.let{if(connecting)"Connessione in corso…" else "$it · Da ricollegare"}?:"Nessun account collegato",19f,true));p.addView(txt(if(accountLabel==null)"Accedi a Google Drive per visualizzare i tuoi file." else "Account collegato.",14f,false,muted));p.addView(button(if(accountLabel==null)"Collega account Google" else "Gestisci account Google"){accountAction()});body.addView(p)}
     private class EntryHolder(val frame:LinearLayout):RecyclerView.ViewHolder(frame)
@@ -2088,7 +2129,7 @@ class MainActivity : AppCompatActivity() {
         val scroll=ScrollView(this).apply{isFillViewport=true}
         refreshScroll=scroll
         val content=col()
-        if(selecting){content.addView(row().apply{setPadding(dp(16),dp(12),dp(16),dp(12));addView(col().apply{gravity=Gravity.CENTER;addView(txt(if(visibleEntries.isNotEmpty() && selected.containsAll(visibleEntries))"✓" else "○",25f,true,accent));addView(txt("Tutto",12f));setOnClickListener{if(selected.containsAll(visibleEntries))selected.clear() else selected.addAll(visibleEntries);render()}},LinearLayout.LayoutParams(dp(56),dp(60)));addView(txt(if(selected.size==1)"1 selezionato" else "${selected.size} selezionati",23f,true),LinearLayout.LayoutParams(0,-2,1f));addView(button("Annulla"){cancelSelection()})})}else scrollingHeader(scroll,content,pageTitle,if(folders.isEmpty())R.drawable.ic_nav_menu else R.drawable.ic_nav_back,if(folders.isEmpty())"Apri menu" else "Indietro",42f){if(folders.isEmpty())sideMenu() else onBackPressed()}
+        if(selecting){content.addView(row().apply{setPadding(dp(16),dp(12),dp(16),dp(12));addView(col().apply{gravity=Gravity.CENTER;addView(selectionCircle(visibleEntries.isNotEmpty() && selected.containsAll(visibleEntries)),LinearLayout.LayoutParams(dp(28),dp(28)));addView(txt("Tutto",12f));setOnClickListener{if(selected.containsAll(visibleEntries))selected.clear() else selected.addAll(visibleEntries);render()}},LinearLayout.LayoutParams(dp(56),dp(60)));addView(txt(if(selected.size==1)"1 selezionato" else "${selected.size} selezionati",23f,true),LinearLayout.LayoutParams(0,-2,1f));addView(button("Annulla"){cancelSelection()})})}else scrollingHeader(scroll,content,pageTitle,if(folders.isEmpty())R.drawable.ic_nav_menu else R.drawable.ic_nav_back,if(folders.isEmpty())"Apri menu" else "Indietro",42f){if(folders.isEmpty())sideMenu() else onBackPressed()}
         val body=col().apply{setPadding(dp(16),0,dp(16),dp(16))}
         content.addView(body)
         val spacer=View(this)

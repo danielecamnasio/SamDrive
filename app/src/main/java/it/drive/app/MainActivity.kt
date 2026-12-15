@@ -924,7 +924,7 @@ class MainActivity : AppCompatActivity() {
         runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(url)))}.onFailure{Toast.makeText(this,"Nessuna app disponibile",Toast.LENGTH_SHORT).show()}
     }
     private fun sheet(title:String,options:List<String>,callback:(Int)->Unit){
-        val d=BottomSheetDialog(this);val p=panel();p.addView(txt("━━━━",16f,false,muted).apply{gravity=Gravity.CENTER});p.addView(txt(title,21f,true).apply{setPadding(dp(12),dp(12),0,dp(12))})
+        val d=android.app.Dialog(this);val p=panel();p.addView(txt("━━━━",16f,false,muted).apply{gravity=Gravity.CENTER});p.addView(txt(title,21f,true).apply{setPadding(dp(12),dp(12),0,dp(12))})
         options.forEachIndexed{i,s->
             if(title=="Nuovo"){
                 p.addView(row().apply{
@@ -935,26 +935,31 @@ class MainActivity : AppCompatActivity() {
                 })
             }else p.addView(button(s){d.dismiss();callback(i)}.apply{gravity=Gravity.START;setTextColor(if(s=="Elimina")0xffe34a50.toInt() else ink)})
         }
-        run {
-            p.background=shape(if(dark)0xff292929.toInt() else 0xfff5f5f5.toInt(),if(title=="Nuovo")32 else 24)
-            p.clipToOutline=true
-            val wrapper=FrameLayout(this)
-            val gap=if(title=="Nuovo")20 else 12
-            wrapper.addView(p,FrameLayout.LayoutParams(-1,-2).apply{setMargins(dp(gap),0,dp(gap),dp(gap))})
-            if(title=="Nuovo")wrapper.setOnApplyWindowInsetsListener{v,insets->
-                val bottom=insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
-                v.setPadding(0,0,0,bottom)
-                insets
-            }
-            d.setContentView(wrapper)
-            d.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        p.background=shape(if(dark)0xe6333333.toInt() else 0xe6e6e6e6.toInt(),32)
+        p.clipToOutline=true
+        val wrapper=FrameLayout(this).apply{setBackgroundColor(Color.TRANSPARENT)}
+        val margin=if(title=="Nuovo")16 else 12
+        wrapper.addView(p,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply{setMargins(dp(margin),0,dp(margin),dp(8))})
+        d.setContentView(wrapper)
+        d.setCanceledOnTouchOutside(true)
+        d.window?.apply{
+            setBackgroundDrawableResource(android.R.color.transparent)
+            clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0f)
+            setGravity(Gravity.BOTTOM)
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(this,true)
+            navigationBarColor=Color.TRANSPARENT
+            if(android.os.Build.VERSION.SDK_INT>=29)isNavigationBarContrastEnforced=false
         }
         d.show()
-        d.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        d.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.setBackgroundColor(Color.TRANSPARENT)
-        d.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        d.window?.navigationBarColor=Color.TRANSPARENT
+        d.window?.apply{
+            setLayout(-1,-2)
+            setBackgroundDrawableResource(android.R.color.transparent)
+            clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            decorView.setBackgroundColor(Color.TRANSPARENT)
+        }
     }
+
     private fun fileMenu(e:Entry)=sheet(e.name,listOf("Condividi","Gestisci accesso","Aggiungi a Speciali","Rendi disponibile offline","Rinomina","Sposta","Copia","Elimina")){notice()}
     private fun entry(e:Entry,compact:Boolean=false):LinearLayout{
         val r=if(compact)col() else row();r.setPadding(dp(8),dp(10),dp(8),dp(10));r.addView(fileIcon(e))
@@ -1061,6 +1066,18 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
         root.requestApplyInsets()
     }
+    private fun menuSeparator():View=object:View(this){
+        private val pen=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
+            color=if(dark)0x66ffffff else 0x66000000
+        }
+        override fun onDraw(canvas:android.graphics.Canvas){
+            super.onDraw(canvas)
+            val radius=resources.displayMetrics.density*0.7f
+            val step=resources.displayMetrics.density*4f
+            var x=dp(8).toFloat()
+            while(x<=width-dp(8)){canvas.drawCircle(x,height/2f,radius,pen);x+=step}
+        }
+    }
     private fun sideMenu(){
         val d=object:android.app.Dialog(this){
             var closing=false
@@ -1081,6 +1098,7 @@ class MainActivity : AppCompatActivity() {
         val header=row().apply{gravity=Gravity.END}
         header.addView(navIcon(R.drawable.ic_nav_settings,muted).apply{contentDescription="Impostazioni";setOnClickListener{d.dismiss();settings()}},LinearLayout.LayoutParams(dp(48),dp(48)))
         p.addView(header)
+        p.addView(menuSeparator(),LinearLayout.LayoutParams(-1,dp(16)))
         val entries=listOf("⌂" to "Home","☆" to "Speciali","♧" to "Condivisi","▱" to "I miei file","♲" to "Cestino","" to if(demo)"Esci dall’anteprima" else "Anteprima dimostrativa")
         entries.forEachIndexed{i,(symbol,label)->
             val item=row().apply{
@@ -1092,6 +1110,7 @@ class MainActivity : AppCompatActivity() {
             }
             p.addView(item)
         }
+        p.addView(menuSeparator(),LinearLayout.LayoutParams(-1,dp(16)))
         val bars=windowManager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
         p.setPadding(dp(16),bars.top+dp(8),dp(16),dp(16))
         val wrapper=FrameLayout(this)

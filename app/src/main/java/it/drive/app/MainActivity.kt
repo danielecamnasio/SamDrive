@@ -801,6 +801,9 @@ class MainActivity : AppCompatActivity() {
                         val kind=when{
                             mime=="application/vnd.google-apps.folder"->"folder"
                             mime.startsWith("image/")->"image"
+                            mime.startsWith("video/")->"video"
+                            mime.startsWith("audio/")->"audio"
+                            mime.startsWith("text/")->"text"
                             mime=="application/pdf"->"pdf"
                             mime.contains("spreadsheet") || mime.contains("excel")->"sheet"
                             else->"doc"
@@ -882,7 +885,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(state:Bundle?){super.onCreate(state);tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;demo=state?.getBoolean("demo")?:false;restoreSession();render()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putBoolean("demo",demo);super.onSaveInstanceState(out)}
     private fun switch(i:Int){selecting=false;selected.clear();tab=i;folders.clear();query="";globalSearch=false;if(accessToken!=null)loadRootFiles();render()}
-    private fun fallbackIcon(e:Entry)=txt(when(e.kind){"folder"->"▰";"pdf"->"PDF";"sheet"->"▦";else->"▤"},if(e.kind=="pdf")12f else 25f,true,Color.WHITE).apply{gravity=Gravity.CENTER;background=shape(when(e.kind){"folder"->0xffe6ac25.toInt();"pdf"->0xffe63243.toInt();"sheet"->0xff24985a.toInt();else->0xff3567ee.toInt()},9);layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
+    private fun fallbackIcon(e:Entry)=txt(when(e.kind){"folder"->"▰";"pdf"->"PDF";"sheet"->"▦";"video"->"▶";"audio"->"♪";"text"->"TXT";else->"▤"},if(e.kind=="pdf" || e.kind=="text")12f else 25f,true,Color.WHITE).apply{gravity=Gravity.CENTER;background=shape(when(e.kind){"folder"->0xffe6ac25.toInt();"pdf"->0xffe63243.toInt();"sheet"->0xff24985a.toInt();"video"->0xff7954b6.toInt();"audio"->0xffb45382.toInt();"text"->0xff6a7584.toInt();else->0xff3567ee.toInt()},9);layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
     private val thumbnails=object:android.util.LruCache<String,android.graphics.Bitmap>(16*1024*1024){override fun sizeOf(key:String,value:android.graphics.Bitmap)=value.byteCount}
     private val imagePool=java.util.concurrent.Executors.newFixedThreadPool(3)
     private fun imageBitmap(url:String,token:String,max:Int):android.graphics.Bitmap? {
@@ -957,13 +960,273 @@ class MainActivity : AppCompatActivity() {
             if(folders.isEmpty())folderOrigin=tab
             folders.add(e);tab=3;query="";globalSearch=false;loadRootFiles();render();return
         }
-        if(e.kind=="image"){
-            val token=accessToken ?: return
-            val image=ImageView(this).apply{adjustViewBounds=true;scaleType=ImageView.ScaleType.FIT_CENTER}
-            val p=col();val status=txt("Caricamento immagine…",15f,false,muted);p.addView(status);p.addView(image,LinearLayout.LayoutParams(-1,dp(360)))
-            val dialog=AlertDialog.Builder(this).setTitle(e.name).setView(p).setPositiveButton("Chiudi",null).setNeutralButton("Apri in Drive"){_,_->openWeb(e)}.show()
-            imagePool.execute{val bitmap=runCatching{imageBitmap("https://www.googleapis.com/drive/v3/files/${e.id}?alt=media",token,1600)}.getOrNull();runOnUiThread{if(dialog.isShowing && accessToken==token){if(bitmap!=null){image.setImageBitmap(bitmap);status.visibility=View.GONE}else status.text="Anteprima non disponibile. Apri in Drive."}}}
-        }else openWeb(e)
+        when{
+            e.kind=="image"->imageViewer(e)
+            e.mime=="application/pdf"->pdfViewer(e)
+            e.mime.startsWith("video/") || e.mime.startsWith("audio/")->mediaViewer(e)
+            e.mime.startsWith("text/") || e.mime=="application/json" || e.mime=="application/xml" || e.mime=="application/vnd.google-apps.document"->textViewer(e)
+            else->openWeb(e)
+        }
+    }
+    private inner class ZoomImage:ImageView(this@MainActivity){
+        private val transform=android.graphics.Matrix()
+        private var fit=1f
+        private var zoom=1f
+        private var offsetX=0f
+        private var offsetY=0f
+        var onSwipe:((Int)->Unit)?=null
+        private var downX=0f
+        private var downY=0f
+        private var lastX=0f
+        private var lastY=0f
+        private var pinched=false
+        private val scaleDetector=android.view.ScaleGestureDetector(this@MainActivity,object:android.view.ScaleGestureDetector.SimpleOnScaleGestureListener(){
+            override fun onScaleBegin(detector:android.view.ScaleGestureDetector):Boolean{pinched=true;return true}
+            override fun onScale(detector:android.view.ScaleGestureDetector):Boolean{
+                scaleAt((zoom*detector.scaleFactor).coerceIn(1f,5f),detector.focusX,detector.focusY);return true
+            }
+        })
+        private val tapDetector=android.view.GestureDetector(this@MainActivity,object:android.view.GestureDetector.SimpleOnGestureListener(){
+            override fun onDown(e:android.view.MotionEvent)=true
+            override fun onDoubleTap(e:android.view.MotionEvent):Boolean{
+                scaleAt(if(zoom>1.01f)1f else 2.5f,e.x,e.y);pinched=true;return true
+            }
+            override fun onSingleTapConfirmed(e:android.view.MotionEvent):Boolean{performClick();return true}
+        })
+        init{scaleType=ScaleType.MATRIX;isClickable=true;contentDescription="Immagine. Tocca due volte o usa due dita per ingrandire."}
+        fun showBitmap(bitmap:android.graphics.Bitmap?){setImageBitmap(bitmap);resetZoom()}
+        private fun resetZoom(){
+            val d=drawable
+            fit=if(d!=null && width>0 && height>0)minOf(width.toFloat()/d.intrinsicWidth.coerceAtLeast(1),height.toFloat()/d.intrinsicHeight.coerceAtLeast(1)) else 1f
+            zoom=1f;offsetX=0f;offsetY=0f;applyTransform()
+        }
+        override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);resetZoom()}
+        private fun scaleAt(next:Float,x:Float,y:Float){
+            val ratio=next/zoom
+            offsetX=(offsetX-(x-width/2f))*ratio+(x-width/2f)
+            offsetY=(offsetY-(y-height/2f))*ratio+(y-height/2f)
+            zoom=next;applyTransform()
+        }
+        private fun applyTransform(){
+            val d=drawable ?: return
+            val w=d.intrinsicWidth*fit*zoom;val h=d.intrinsicHeight*fit*zoom
+            val limitX=((w-width)/2f).coerceAtLeast(0f);val limitY=((h-height)/2f).coerceAtLeast(0f)
+            offsetX=offsetX.coerceIn(-limitX,limitX);offsetY=offsetY.coerceIn(-limitY,limitY)
+            transform.reset();transform.setScale(fit*zoom,fit*zoom);transform.postTranslate((width-w)/2f+offsetX,(height-h)/2f+offsetY)
+            imageMatrix=transform
+        }
+        override fun performClick():Boolean{super.performClick();return true}
+        override fun onTouchEvent(event:android.view.MotionEvent):Boolean{
+            if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN){
+                pinched=false;downX=event.x;downY=event.y;lastX=event.x;lastY=event.y
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            if(event.pointerCount>1)pinched=true
+            scaleDetector.onTouchEvent(event);tapDetector.onTouchEvent(event)
+            when(event.actionMasked){
+                android.view.MotionEvent.ACTION_MOVE->{
+                    if(event.pointerCount==1 && !scaleDetector.isInProgress && !pinched && zoom>1.01f){
+                        offsetX+=event.x-lastX;offsetY+=event.y-lastY;applyTransform()
+                    }
+                    lastX=event.x;lastY=event.y
+                }
+                android.view.MotionEvent.ACTION_UP->{
+                    val dx=event.x-downX;val dy=event.y-downY
+                    if(!pinched && zoom<=1.01f && kotlin.math.abs(dx)>dp(70) && kotlin.math.abs(dx)>kotlin.math.abs(dy)*1.5f)onSwipe?.invoke(if(dx<0)1 else -1)
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                android.view.MotionEvent.ACTION_CANCEL->parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            return true
+        }
+    }
+    private fun imageViewer(initial:Entry){
+        val email=accountLabel ?: return
+        val list=visibleEntries.filter{it.kind=="image" && it.id!=null}.toMutableList()
+        if(list.none{it.id==initial.id})list.add(initial)
+        var index=list.indexOfFirst{it.id==initial.id}.coerceAtLeast(0)
+        val d=android.app.Dialog(this)
+        val box=col().apply{setBackgroundColor(bg);setPadding(dp(12),dp(8),dp(12),dp(8))}
+        val top=row()
+        top.addView(button("‹"){d.dismiss()})
+        val title=txt("",18f,true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.MIDDLE}
+        top.addView(title,LinearLayout.LayoutParams(0,dp(48),1f))
+        top.addView(button("Apri in Drive"){openWeb(list[index])})
+        box.addView(top)
+        val frame=FrameLayout(this).apply{setBackgroundColor(Color.BLACK)}
+        val image=ZoomImage()
+        val status=txt("",15f,false,Color.WHITE).apply{gravity=Gravity.CENTER}
+        frame.addView(image,FrameLayout.LayoutParams(-1,-1));frame.addView(status,FrameLayout.LayoutParams(-1,-1))
+        box.addView(frame,LinearLayout.LayoutParams(-1,0,1f))
+        val footer=row()
+        val count=txt("",14f,false,muted).apply{gravity=Gravity.CENTER}
+        var generation=0
+        fun load(){
+            val e=list[index];val token=accessToken ?: return
+            val gen=++generation
+            title.text=e.name;count.text=(index+1).toString()+" / "+list.size
+            image.showBitmap(null);status.text="Caricamento…";status.visibility=View.VISIBLE
+            imagePool.execute{
+                val bitmap=runCatching{imageBitmap("https://www.googleapis.com/drive/v3/files/"+android.net.Uri.encode(e.id!!)+"?alt=media",token,2400)}.getOrNull()
+                runOnUiThread{
+                    if(d.isShowing && gen==generation && accountLabel==email){
+                        if(bitmap!=null){image.showBitmap(bitmap);status.visibility=View.GONE}
+                        else status.text="Anteprima non disponibile"
+                    }
+                }
+            }
+        }
+        fun move(delta:Int){val next=index+delta;if(next in list.indices){index=next;load()}}
+        footer.addView(button("‹"){move(-1)})
+        footer.addView(count,LinearLayout.LayoutParams(0,dp(48),1f))
+        footer.addView(button("›"){move(1)})
+        box.addView(footer);image.onSwipe={move(it)}
+        d.setContentView(box);d.show();d.window?.setLayout(-1,-1)
+        load()
+    }
+    private fun previewFile(token:String,e:Entry,limit:Long):java.io.File{
+        val path=filePath(e.id!!)+(if(e.mime=="application/vnd.google-apps.document")"/export?mimeType=text%2Fplain" else "?alt=media")
+        val conn=driveConnection(token,path)
+        val temp=java.io.File.createTempFile("samdrive-preview-",".tmp",cacheDir)
+        try{
+            checkDriveResponse(conn)
+            if(conn.contentLengthLong>limit)throw java.io.IOException("File troppo grande per l'anteprima interna.")
+            conn.inputStream.use{input->temp.outputStream().use{output->
+                val buffer=ByteArray(65536);var count=0L
+                while(true){val n=input.read(buffer);if(n<0)break;count+=n
+                    if(count>limit)throw java.io.IOException("File troppo grande per l'anteprima interna.")
+                    output.write(buffer,0,n)
+                }
+            }}
+            return temp
+        }catch(e:Exception){temp.delete();throw e}finally{conn.disconnect()}
+    }
+    private fun previewDialog(e:Entry,body:View):android.app.Dialog{
+        val d=android.app.Dialog(this)
+        val box=col().apply{setBackgroundColor(bg);setPadding(dp(12),dp(8),dp(12),dp(8))}
+        box.addView(row().apply{
+            addView(button("‹"){d.dismiss()})
+            addView(txt(e.name,18f,true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.MIDDLE},LinearLayout.LayoutParams(0,dp(48),1f))
+            addView(button("Apri in Drive"){openWeb(e)})
+        })
+        box.addView(body,LinearLayout.LayoutParams(-1,0,1f))
+        d.setContentView(box);d.show();d.window?.setLayout(-1,-1)
+        return d
+    }
+    private fun textViewer(e:Entry){
+        val token=accessToken ?: return
+        val email=accountLabel
+        val content=txt("Caricamento…",16f).apply{gravity=Gravity.TOP;setPadding(dp(12),dp(12),dp(12),dp(12));setTextIsSelectable(true)}
+        val scroll=ScrollView(this).apply{addView(content)}
+        val d=previewDialog(e,scroll)
+        Thread{
+            val result=runCatching{
+                val temp=previewFile(token,e,2L*1024*1024)
+                try{temp.readText(Charsets.UTF_8)}finally{temp.delete()}
+            }
+            runOnUiThread{if(d.isShowing && email==accountLabel)content.text=result.getOrElse{it.message?:"Anteprima non disponibile"}}
+        }.start()
+    }
+    private fun pdfViewer(e:Entry){
+        val token=accessToken ?: return
+        val email=accountLabel
+        val body=col()
+        val image=ZoomImage()
+        val status=txt("Caricamento PDF…",14f,false,muted).apply{gravity=Gravity.CENTER}
+        body.addView(status,LinearLayout.LayoutParams(-1,dp(40)))
+        body.addView(image,LinearLayout.LayoutParams(-1,0,1f))
+        val controls=row()
+        body.addView(controls,LinearLayout.LayoutParams(-1,dp(48)))
+        val d=previewDialog(e,body)
+        val worker=java.util.concurrent.Executors.newSingleThreadExecutor()
+        var renderer:android.graphics.pdf.PdfRenderer?=null
+        var temp:java.io.File?=null
+        var page=0
+        var pages=0
+        var generation=0
+        fun drawPage(){
+            val target=page;val gen=++generation
+            status.text="Pagina "+(page+1)+" / "+pages
+            worker.execute{
+                val result=runCatching{
+                    val pdf=renderer ?: throw java.io.IOException("PDF non disponibile")
+                    pdf.openPage(target).use{p->
+                        val scale=minOf(2f,1800f/maxOf(p.width,p.height).coerceAtLeast(1))
+                        val bitmap=android.graphics.Bitmap.createBitmap((p.width*scale).toInt().coerceAtLeast(1),(p.height*scale).toInt().coerceAtLeast(1),android.graphics.Bitmap.Config.ARGB_8888)
+                        bitmap.eraseColor(Color.WHITE);p.render(bitmap,null,null,android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);bitmap
+                    }
+                }
+                runOnUiThread{if(d.isShowing && gen==generation && email==accountLabel){result.onSuccess{image.showBitmap(it)}.onFailure{status.text=it.message?:"Errore PDF"}}}
+            }
+        }
+        fun move(delta:Int){val next=page+delta;if(next in 0 until pages){page=next;drawPage()}}
+        controls.gravity=Gravity.CENTER
+        controls.addView(button("‹ Precedente"){move(-1)},LinearLayout.LayoutParams(0,-1,1f))
+        controls.addView(button("Successiva ›"){move(1)},LinearLayout.LayoutParams(0,-1,1f))
+        image.onSwipe={move(it)}
+        d.setOnDismissListener{
+            generation++
+            worker.execute{runCatching{renderer?.close()};temp?.delete()}
+            worker.shutdown()
+        }
+        worker.execute{
+            val result=runCatching{
+                val file=previewFile(token,e,100L*1024*1024);temp=file
+                val fd=android.os.ParcelFileDescriptor.open(file,android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                val pdf=try{android.graphics.pdf.PdfRenderer(fd)}catch(error:Exception){fd.close();throw error}
+                renderer=pdf;pdf.pageCount
+            }
+            runOnUiThread{
+                if(d.isShowing && email==accountLabel){
+                    result.onSuccess{pages=it;if(pages>0)drawPage() else status.text="PDF vuoto"}.onFailure{status.text=it.message?:"PDF non disponibile"}
+                }
+            }
+        }
+    }
+    private fun mediaViewer(e:Entry){
+        val token=accessToken ?: return
+        val email=accountLabel
+        val body=col().apply{gravity=Gravity.CENTER}
+        val status=txt("Caricamento…",16f,false,muted).apply{gravity=Gravity.CENTER}
+        val video=VideoView(this)
+        if(e.mime.startsWith("video/"))body.addView(video,LinearLayout.LayoutParams(-1,0,1f))
+        body.addView(status,LinearLayout.LayoutParams(-1,dp(48)))
+        val controls=row().apply{gravity=Gravity.CENTER}
+        body.addView(controls)
+        val d=previewDialog(e,body)
+        var audio:android.media.MediaPlayer?=null
+        var temp:java.io.File?=null
+        d.setOnDismissListener{video.stopPlayback();audio?.release();audio=null;temp?.delete()}
+        Thread{
+            val result=runCatching{previewFile(token,e,200L*1024*1024)}
+            runOnUiThread{
+                if(!d.isShowing || email!=accountLabel){result.getOrNull()?.delete();return@runOnUiThread}
+                result.onFailure{status.text=it.message?:"Riproduzione non disponibile"}.onSuccess{file->
+                    temp=file
+                    if(e.mime.startsWith("video/")){
+                        val controller=MediaController(this)
+                        controller.setAnchorView(video);video.setMediaController(controller)
+                        video.setOnPreparedListener{status.text="";video.start()}
+                        video.setOnErrorListener{_,_,_->status.text="Formato video non supportato";true}
+                        video.setVideoPath(file.absolutePath)
+                    }else{
+                        val player=android.media.MediaPlayer();audio=player
+                        runCatching{
+                            player.setDataSource(file.absolutePath)
+                            player.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                            player.setOnPreparedListener{p->
+                                status.text="Pronto"
+                                controls.addView(button("Riproduci / Pausa"){if(p.isPlaying)p.pause() else p.start()})
+                                controls.addView(button("−10 s"){p.seekTo((p.currentPosition-10000).coerceAtLeast(0))})
+                                controls.addView(button("+10 s"){p.seekTo((p.currentPosition+10000).coerceAtMost(p.duration))})
+                            }
+                            player.setOnErrorListener{_,_,_->status.text="Formato audio non supportato";true}
+                            player.prepareAsync()
+                        }.onFailure{status.text="Riproduzione non disponibile"}
+                    }
+                }
+            }
+        }.start()
     }
     private fun openWeb(e:Entry){
         val url=e.web.ifBlank{"https://drive.google.com/open?id=${e.id}"}

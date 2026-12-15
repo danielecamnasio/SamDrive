@@ -23,8 +23,8 @@ internal object OfflineStore {
     private const val JOB=360
     private const val MAX_BYTES=1024L*1024*1024
     private val lock=Any()
-    data class Saved(val id:String,val name:String,val mime:String,val modified:String,val file:File,val parent:String="",val folder:Boolean=false)
-    data class Pending(val id:String,val name:String,val mime:String,val base:String,val file:File,val operation:String,val target:String="")
+    data class Saved(val id:String,val name:String,val mime:String,val modified:String,val file:File,val parent:String="",val folder:Boolean=false,val sourceMime:String="")
+    data class Pending(val id:String,val name:String,val mime:String,val base:String,val file:File,val operation:String,val target:String="",val nativeReplace:Boolean=false)
     fun account(c:Context)=c.getSharedPreferences("drive_session",Context.MODE_PRIVATE).getString("account_email",null)
     fun key(value:String)=MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
     private fun root(c:Context,email:String)=File(File(c.filesDir,"offline"),key(email))
@@ -33,7 +33,7 @@ internal object OfflineStore {
     private fun read(d:File):Saved?=runCatching{
         val j=JSONObject(metadata(d).readFully().toString(Charsets.UTF_8))
         val f=File(d,j.getString("file"))
-        if(f.parentFile!=d || !f.isFile)null else Saved(j.getString("id"),j.getString("name"),j.getString("mime"),j.getString("modified"),f,j.optString("parent"),j.optBoolean("folder"))
+        if(f.canonicalFile.parentFile!=d.canonicalFile || !f.isFile)null else Saved(j.getString("id"),j.getString("name"),j.getString("mime"),j.getString("modified"),f,j.optString("parent"),j.optBoolean("folder"),j.optString("sourceMime"))
     }.getOrNull()
     fun list(c:Context,email:String):List<Saved> = synchronized(lock){root(c,email).listFiles()?.filter{it.isDirectory}?.mapNotNull{read(it)}?.sortedBy{it.name.lowercase()} ?: emptyList()}
     fun get(c:Context,email:String,id:String):Saved?=synchronized(lock){read(dir(c,email,id))}
@@ -103,7 +103,7 @@ internal object OfflineStore {
         val folder=j.getString("mimeType")=="application/vnd.google-apps.folder"
         val spec=if(folder)Triple(j.getString("name"),j.getString("mimeType"),false) else format(j.getString("name"),j.getString("mimeType"))
         val localParent=parent ?: previous?.parent.orEmpty()
-        if(previous!=null && previous.modified==version && previous.name==spec.first && previous.mime==spec.second && previous.parent==localParent)return false
+        if(previous!=null && previous.modified==version && previous.name==spec.first && previous.mime==spec.second && previous.parent==localParent && previous.sourceMime==j.getString("mimeType"))return false
         val staging=File.createTempFile("offline-stage-",".tmp",c.cacheDir)
         try{
             if(!folder){
@@ -131,7 +131,7 @@ internal object OfflineStore {
                 val name="content-"+java.util.UUID.randomUUID().toString()
                 val dest=File(d,name)
                 if(!staging.renameTo(dest)){staging.copyTo(dest);staging.delete()}
-                val record=JSONObject().put("id",id).put("name",spec.first).put("mime",spec.second).put("modified",version).put("file",name).put("parent",localParent).put("folder",folder)
+                val record=JSONObject().put("id",id).put("name",spec.first).put("mime",spec.second).put("modified",version).put("file",name).put("parent",localParent).put("folder",folder).put("sourceMime",j.getString("mimeType"))
                 val atomic=metadata(d);val out=atomic.startWrite()
                 try{out.write(record.toString().toByteArray(Charsets.UTF_8));atomic.finishWrite(out)}
                 catch(e:Exception){atomic.failWrite(out);dest.delete();throw e}
@@ -176,17 +176,18 @@ internal object OfflineStore {
     private fun readPending(d:File):Pending?=runCatching{
         val j=JSONObject(pendingMeta(d).readFully().toString(Charsets.UTF_8))
         val f=File(d,j.getString("file"))
-        if(f.parentFile!=d || !f.isFile)null else Pending(j.getString("id"),j.getString("name"),j.getString("mime"),j.getString("base"),f,j.getString("operation"),j.optString("target"))
+        if(f.canonicalFile.parentFile!=d.canonicalFile || !f.isFile)null else Pending(j.getString("id"),j.getString("name"),j.getString("mime"),j.getString("base"),f,j.getString("operation"),j.optString("target"),j.optBoolean("nativeReplace"))
     }.getOrNull()
     fun pending(c:Context,email:String):List<Pending> = synchronized(lock){root(c,email).listFiles()?.filter{it.isDirectory}?.mapNotNull{readPending(it)} ?: emptyList()}
     private fun writePending(d:File,p:Pending){
         val atomic=pendingMeta(d);val out=atomic.startWrite()
         try{
-            out.write(JSONObject().put("id",p.id).put("name",p.name).put("mime",p.mime).put("base",p.base).put("file",p.file.name).put("operation",p.operation).put("target",p.target).toString().toByteArray(Charsets.UTF_8))
+            out.write(JSONObject().put("id",p.id).put("name",p.name).put("mime",p.mime).put("base",p.base).put("file",p.file.name).put("operation",p.operation).put("target",p.target).put("nativeReplace",p.nativeReplace).toString().toByteArray(Charsets.UTF_8))
             atomic.finishWrite(out)
         }catch(e:Exception){atomic.failWrite(out);throw e}
     }
-    fun stageEdit(c:Context,email:String,id:String,base:String,uri:Uri){
+    fun stageEdit(c:Context,email:String,id:String,base:String,uri:Uri,nativeReplace:Boolean=false){
+        if(uri.scheme!="content")throw IOException("Origine del file non consentita.")
         if(account(c)!=email)throw IOException("Account cambiato.")
         val item=get(c,email,id) ?: throw IOException("Copia offline non disponibile.")
         if(item.folder)throw IOException("Seleziona un file.")
@@ -207,7 +208,7 @@ internal object OfflineStore {
                 val operation=java.util.UUID.randomUUID().toString()
                 val dest=File(d,"edit-"+operation)
                 if(!stage.renameTo(dest)){stage.copyTo(dest);stage.delete()}
-                try{writePending(d,Pending(id,item.name,item.mime,base,dest,operation))}catch(e:Exception){dest.delete();throw e}
+                try{writePending(d,Pending(id,item.name,item.mime,base,dest,operation,nativeReplace=nativeReplace))}catch(e:Exception){dest.delete();throw e}
             }
         }finally{stage.delete()}
     }
@@ -241,24 +242,59 @@ internal object OfflineStore {
             return true
         }finally{conn.disconnect()}
     }
+    private fun nativeExportMime(mime:String):String?=when(mime){
+        "application/vnd.google-apps.document"->"application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "application/vnd.google-apps.spreadsheet"->"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        "application/vnd.google-apps.presentation"->"application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        else->null
+    }
+    private fun safeMediaMime(mime:String):Boolean=Regex("^[A-Za-z0-9!#    private fun updateOriginal(token:String,p:Pending,remote:JSONObject,guard:()->Unit):Boolean{^_.+-]+/[A-Za-z0-9!#    private fun updateOriginal(token:String,p:Pending,remote:JSONObject,guard:()->Unit):Boolean{^_.+-]+$").matches(mime)
+    private fun backupNative(token:String,p:Pending,remote:JSONObject):Boolean{
+        val q="trashed = false and appProperties has { key='samdriveNativeBackup' and value='"+p.operation+"' }"
+        val search=connection(token,"files?q="+Uri.encode(q)+"&fields=files(id,mimeType),nextPageToken&pageSize=10")
+        try{
+            if(search.responseCode!=200)throw IOException("Verifica copia di sicurezza: HTTP "+search.responseCode)
+            val files=JSONObject(search.inputStream.bufferedReader().use{it.readText()}).getJSONArray("files")
+            for(i in 0 until files.length())if(files.getJSONObject(i).optString("mimeType")==remote.optString("mimeType"))return true
+        }finally{search.disconnect()}
+        val body=JSONObject().put("name",remote.optString("name",p.name)+" (backup SamDrive "+p.operation.take(8)+")")
+            .put("parents",org.json.JSONArray().put("root"))
+            .put("appProperties",JSONObject().put("samdriveNativeBackup",p.operation))
+        val conn=connection(token,"files/"+Uri.encode(p.id)+"/copy?supportsAllDrives=true&fields=id,mimeType")
+        try{
+            conn.requestMethod="POST";conn.doOutput=true;conn.setRequestProperty("Content-Type","application/json; charset=UTF-8")
+            conn.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
+            val code=conn.responseCode
+            if(code==403 || code==404 || code==400)return false
+            if(code !in 200..299)throw IOException("Copia di sicurezza: HTTP $code")
+            val result=JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
+            return result.optString("id").isNotBlank() && result.optString("id")!=p.id && result.optString("mimeType")==remote.optString("mimeType")
+        }finally{conn.disconnect()}
+    }
     private fun updateOriginal(token:String,p:Pending,remote:JSONObject,guard:()->Unit):Boolean{
         val mime=remote.optString("mimeType")
-        if(remote.optBoolean("trashed") || mime.startsWith("application/vnd.google-apps.") ||
-            mime!=p.mime || remote.optJSONObject("capabilities")?.optBoolean("canEdit")!=true ||
+        val native=mime.startsWith("application/vnd.google-apps.")
+        if(!safeMediaMime(p.mime) || remote.optBoolean("trashed") ||
+            (if(native)!p.nativeReplace || nativeExportMime(mime)!=p.mime else mime!=p.mime) ||
+            remote.optJSONObject("capabilities")?.optBoolean("canEdit")!=true || p.base.isBlank() ||
             versionOf(remote)!=p.base)return false
         val head=remote.optString("headRevisionId")
-        if(head.isBlank())return false
         guard()
-        if(!pinRevision(token,p.id,head))return false
+        if(native){
+            if(!backupNative(token,p,remote))return false
+        }else{
+            if(head.isBlank() || !pinRevision(token,p.id,head))return false
+        }
         val latest=info(token,p.id)
-        if(latest.optBoolean("trashed") || versionOf(latest)!=p.base || latest.optString("headRevisionId")!=head ||
+        if(latest.optBoolean("trashed") || versionOf(latest)!=p.base || latest.optString("mimeType")!=mime ||
+            (!native && latest.optString("headRevisionId")!=head) ||
             latest.optJSONObject("capabilities")?.optBoolean("canEdit")!=true)return false
         guard()
         val boundary="samdrive_"+java.util.UUID.randomUUID().toString()
-        val metadata=JSONObject().put("appProperties",JSONObject().put("samdriveOfflineEdit",p.operation))
+        val metadata=JSONObject().put("appProperties",JSONObject().put("samdriveOfflineEdit",p.operation)).apply{if(native)put("mimeType",mime)}
         val prefix=("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$metadata\r\n--$boundary\r\nContent-Type: "+p.mime+"\r\n\r\n").toByteArray(Charsets.UTF_8)
         val tail="\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
-        val conn=connection(token,"files/"+Uri.encode(p.id)+"?uploadType=multipart&supportsAllDrives=true&fields=id,version,md5Checksum,appProperties",true)
+        val conn=connection(token,"files/"+Uri.encode(p.id)+"?uploadType=multipart&supportsAllDrives=true&fields=id,mimeType,version,md5Checksum,appProperties",true)
         try{
             conn.requestMethod="PATCH";conn.doOutput=true
             conn.setRequestProperty("Content-Type","multipart/related; boundary=$boundary")
@@ -270,11 +306,11 @@ internal object OfflineStore {
                 out.write(tail)
             }}
             val code=conn.responseCode
-            if(code==409 || code==412 || code==403 || code==404)return false
+            if(code==400 || code==409 || code==412 || code==403 || code==404)return false
             if(code !in 200..299)throw IOException("Aggiornamento originale: HTTP $code")
             val result=JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
             if(result.optString("id")!=p.id || result.optJSONObject("appProperties")?.optString("samdriveOfflineEdit")!=p.operation ||
-                !result.optString("md5Checksum").equals(checksum(p.file),true))throw IOException("Aggiornamento da verificare alla prossima sincronizzazione.")
+                (if(native)result.optString("mimeType")!=mime else !result.optString("md5Checksum").equals(checksum(p.file),true)))throw IOException("Aggiornamento da verificare alla prossima sincronizzazione.")
             return true
         }finally{conn.disconnect()}
     }
@@ -296,7 +332,7 @@ internal object OfflineStore {
         if(p.target.isBlank() && remote!=null){
             // A previous upload may have succeeded before the connection dropped.
             if(remote.optJSONObject("appProperties")?.optString("samdriveOfflineEdit")==p.operation &&
-                remote.optString("md5Checksum").equals(checksum(p.file),true) && !remote.optBoolean("trashed")){
+                (if(p.nativeReplace && nativeExportMime(remote.optString("mimeType"))==p.mime)true else remote.optString("md5Checksum").equals(checksum(p.file),true)) && !remote.optBoolean("trashed")){
                 completeEdit(d,p);return@synchronized true
             }
             if(!conflict && updateOriginal(token,p,remote,::guard)){
@@ -315,6 +351,7 @@ internal object OfflineStore {
                 p=p.copy(target=generated);writePending(d,p)
             }
         }
+        if(!safeMediaMime(p.mime))throw IOException("Formato file non valido.")
         val suffix=if(conflict)" (conflitto offline)" else " (modifica offline)"
         val dot=p.name.lastIndexOf('.').takeIf{it>0} ?: -1
         val name=if(dot>0)p.name.substring(0,dot)+suffix+p.name.substring(dot) else p.name+suffix

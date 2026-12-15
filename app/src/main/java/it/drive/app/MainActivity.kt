@@ -1969,7 +1969,7 @@ class MainActivity : AppCompatActivity() {
         }
         p.addView(row().apply{
             setPadding(dp(14),0,dp(12),0)
-            addView(txt("↓",24f,true,accent).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(dp(42),dp(56)))
+            addView(navIcon(R.drawable.ic_nav_offline,ink),LinearLayout.LayoutParams(dp(42),dp(56)))
             addView(txt("Disponibili offline",19f),LinearLayout.LayoutParams(0,dp(56),1f))
             setOnClickListener{d.dismiss();showOffline()}
         })

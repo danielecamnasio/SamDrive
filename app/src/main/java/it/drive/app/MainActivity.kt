@@ -726,6 +726,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun driveConnection(token:String,path:String,method:String="GET",upload:Boolean=false):java.net.HttpURLConnection{
         checkTransfer()
+        require(!path.startsWith("/") && !path.contains('\r') && !path.contains('\n'))
         val base=if(upload)"https://www.googleapis.com/upload/drive/v3/" else "https://www.googleapis.com/drive/v3/"
         return (java.net.URL(base+path).openConnection() as java.net.HttpURLConnection).apply{
             requestMethod=method;connectTimeout=20000;readTimeout=60000;instanceFollowRedirects=false
@@ -1020,14 +1021,15 @@ class MainActivity : AppCompatActivity() {
     private var editOfflineId:String?=null
     private var editOfflineEmail:String?=null
     private var editOfflineBase:String?=null
+    private var editNativeReplace=false
     private val offlineEditPicker=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()){uri->
-        val id=editOfflineId;val email=editOfflineEmail;val base=editOfflineBase
-        editOfflineId=null;editOfflineEmail=null;editOfflineBase=null
+        val id=editOfflineId;val email=editOfflineEmail;val base=editOfflineBase;val replaceNative=editNativeReplace
+        editOfflineId=null;editOfflineEmail=null;editOfflineBase=null;editNativeReplace=false
         if(uri!=null && id!=null && email!=null && base!=null && email==offlineAccount()){
             val d=AlertDialog.Builder(this).setTitle("Modifica offline").setMessage("Salvataggio locale…").setCancelable(false).show()
             operationBusy=true
             Thread{
-                val result=runCatching{OfflineStore.stageEdit(this,email,id,base,uri);OfflineStore.schedule(this)}
+                val result=runCatching{OfflineStore.stageEdit(this,email,id,base,uri,replaceNative);OfflineStore.schedule(this)}
                 runOnUiThread{
                     operationBusy=false
                     if(!isFinishing && !isDestroyed){
@@ -1043,8 +1045,18 @@ class MainActivity : AppCompatActivity() {
         val email=offlineAccount() ?: return
         if(operationBusy || item.folder)return
         if(OfflineStore.pending(this,email).any{it.id==item.id}){operationMessage("Modifica offline","Esiste già una modifica in attesa.");return}
-        editOfflineId=item.id;editOfflineEmail=email;editOfflineBase=item.modified
-        offlineEditPicker.launch(arrayOf(item.mime))
+        fun launch(replace:Boolean){
+            editOfflineId=item.id;editOfflineEmail=email;editOfflineBase=item.modified;editNativeReplace=replace
+            offlineEditPicker.launch(arrayOf(item.mime))
+        }
+        val native=item.sourceMime in listOf("application/vnd.google-apps.document","application/vnd.google-apps.spreadsheet","application/vnd.google-apps.presentation")
+        if(native){
+            AlertDialog.Builder(this).setTitle("Aggiorna documento Google")
+                .setMessage("La conversione del file Office sostituisce l'intero contenuto del documento originale. Formattazione, commenti e funzioni avanzate potrebbero non essere conservati. SamDrive crea prima un backup in I miei file; se rileva un conflitto, carica una copia separata.")
+                .setPositiveButton("Aggiorna originale"){_,_->launch(true)}
+                .setNeutralButton("Crea copia"){_,_->launch(false)}
+                .setNegativeButton("Annulla",null).show()
+        }else launch(false)
     }
     private fun showOffline(parent:String?=null){
         val email=offlineAccount()
@@ -1339,8 +1351,8 @@ class MainActivity : AppCompatActivity() {
     private fun section(body:LinearLayout,s:String){body.addView(txt(s,20f,true).apply{setPadding(0,dp(22),0,dp(12))})}
     private fun panel()=col().apply{background=shape(card,24);setPadding(dp(16),dp(12),dp(16),dp(12))}
     private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Drive").setMessage("Funzione non disponibile per questo elemento.").setPositiveButton("OK",null).show()}
-    override fun onCreate(state:Bundle?){super.onCreate(state);Thread{val cutoff=System.currentTimeMillis()-24*60*60*1000L;cacheDir.listFiles()?.filter{it.name.startsWith("samdrive-preview-") || it.name.startsWith("samdrive-download-") || it.name.startsWith("offline-stage-")}?.filter{it.lastModified()<cutoff}?.forEach{it.delete()};java.io.File(cacheDir,"offline-open").listFiles()?.filter{it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}}.start();tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;demo=state?.getBoolean("demo")?:false;prepareListing();restoreSession();render()}
-    override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putBoolean("demo",demo);super.onSaveInstanceState(out)}
+    override fun onCreate(state:Bundle?){super.onCreate(state);Thread{val cutoff=System.currentTimeMillis()-24*60*60*1000L;cacheDir.listFiles()?.filter{it.name.startsWith("samdrive-preview-") || it.name.startsWith("samdrive-download-") || it.name.startsWith("offline-stage-")}?.filter{it.lastModified()<cutoff}?.forEach{it.delete()};java.io.File(cacheDir,"offline-open").listFiles()?.filter{it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}}.start();tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;demo=state?.getBoolean("demo")?:false;editOfflineId=state?.getString("offline_edit_id");editOfflineEmail=state?.getString("offline_edit_email");editOfflineBase=state?.getString("offline_edit_base");editNativeReplace=state?.getBoolean("offline_edit_native")?:false;prepareListing();restoreSession();render()}
+    override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putBoolean("demo",demo);out.putString("offline_edit_id",editOfflineId);out.putString("offline_edit_email",editOfflineEmail);out.putString("offline_edit_base",editOfflineBase);out.putBoolean("offline_edit_native",editNativeReplace);super.onSaveInstanceState(out)}
     private fun switch(i:Int){selecting=false;selected.clear();tab=i;folders.clear();query="";globalSearch=false;loadRootFiles();render()}
     private fun fallbackIcon(e:Entry)=txt(when(e.kind){"folder"->"▰";"pdf"->"PDF";"sheet"->"▦";"video"->"▶";"audio"->"♪";"text"->"TXT";else->"▤"},if(e.kind=="pdf" || e.kind=="text")12f else 25f,true,Color.WHITE).apply{gravity=Gravity.CENTER;background=shape(when(e.kind){"folder"->0xffe6ac25.toInt();"pdf"->0xffe63243.toInt();"sheet"->0xff24985a.toInt();"video"->0xff7954b6.toInt();"audio"->0xffb45382.toInt();"text"->0xff6a7584.toInt();else->0xff3567ee.toInt()},9);layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
     private val thumbnails=object:android.util.LruCache<String,android.graphics.Bitmap>(16*1024*1024){override fun sizeOf(key:String,value:android.graphics.Bitmap)=value.byteCount}
@@ -1902,7 +1914,7 @@ class MainActivity : AppCompatActivity() {
         item(info,"Informazioni su Drive"){val version=packageManager.getPackageInfo(packageName,0);AlertDialog.Builder(this).setTitle("Drive").setMessage("Versione "+version.versionName+" · Build "+version.longVersionCode).setPositiveButton("OK",null).show()}
         line(info)
         item(info,"Privacy","Dati e autorizzazioni"){
-            operationMessage("Privacy","SamDrive usa l'autorizzazione Google Drive per visualizzare e gestire i file, le cartelle e i permessi richiesti. Il token è mantenuto in memoria; l'indirizzo dell'account, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app. Le modifiche in attesa vengono sincronizzate con Google Drive secondo le preferenze di rete. Per i file compatibili viene aggiornato l’originale, conservando la revisione precedente; in caso di conflitto o formato non compatibile viene creata una copia separata. La scansione usa Google Play Services. Quando scegli una app esterna, questa riceve solo il file o link condiviso. SamDrive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure revocare l'accesso dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
+            operationMessage("Privacy","SamDrive usa l'autorizzazione Google Drive per visualizzare e gestire i file, le cartelle e i permessi richiesti. Il token è mantenuto in memoria; l'indirizzo dell'account, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app. Le modifiche in attesa vengono sincronizzate con Google Drive secondo le preferenze di rete. Per i file compatibili viene aggiornato l’originale, conservando la revisione precedente; in caso di conflitto o formato non compatibile viene creata una copia separata. Per i documenti nativi Google, solo dopo conferma esplicita, la conversione può sostituire il contenuto originale; viene prima creata una copia di sicurezza su Drive. La scansione usa Google Play Services. Quando scegli una app esterna, questa riceve solo il file o link condiviso. SamDrive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure revocare l'accesso dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
         }
         body.addView(info)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)

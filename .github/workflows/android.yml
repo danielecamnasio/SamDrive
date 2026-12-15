@@ -1,4 +1,4 @@
-name: Android APK
+name: SamDrive personal APK
 on:
   push:
     branches: [beta, main]
@@ -36,7 +36,7 @@ jobs:
           test -n "$KEYSTORE_BASE64"
           umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > samdrive.jks
-      - name: Build debug APK
+      - name: Build signed release APK
         env:
           GH_ACCESS_TOKEN: ${{ secrets.GH_ACCESS_TOKEN }}
           GH_USERNAME: ${{ github.repository_owner }}
@@ -48,7 +48,7 @@ jobs:
           test -n "$KEYSTORE_PASSWORD"
           test -n "$KEY_ALIAS"
           test -n "$KEY_PASSWORD"
-          gradle --no-daemon :app:assembleDebug
+          gradle --no-daemon :app:assembleRelease
       - name: Inspect resolved dependencies and known vulnerabilities
         env:
           GH_ACCESS_TOKEN: ${{ secrets.GH_ACCESS_TOKEN }}
@@ -61,7 +61,7 @@ jobs:
           mkdir -p app/build/reports/security
           gradle --no-daemon -q :app:securityDependencyInventory | tee app/build/reports/security/dependencies.txt
           python3 scripts/scan_dependencies.py app/build/reports/security/dependencies.txt app/build/reports/security/osv.json
-        continue-on-error: ${{ github.ref != 'refs/heads/main' }}
+
       - name: Upload dependency security reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -84,11 +84,11 @@ jobs:
           SAMDRIVE_VERSION_CODE: ${{ github.run_number }}
         run: |
           java -version
-          gradle --no-daemon :app:lintDebug :app:testDebugUnitTest
+          gradle --no-daemon :app:lintRelease :app:testReleaseUnitTest
       - name: Show full lint diagnostics on failure
         if: failure()
         run: |
-          REPORT="$(find app/build/intermediates -name lint-results-debug.txt -print -quit)"
+          REPORT="$(find app/build/intermediates -name lint-results-release.txt -print -quit)"
           if [ -n "$REPORT" ]; then cat "$REPORT"; fi
       - name: Upload lint reports
         if: always()
@@ -96,12 +96,14 @@ jobs:
         with:
           name: SamDrive-quality-reports
           path: |
-            app/build/reports/lint-results-debug.*
-            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-release.*
+            app/build/reports/tests/testReleaseUnitTest/
           if-no-files-found: warn
       - name: Verify APK OAuth signing certificate
         run: |
-          APK="$(find app/build/outputs/apk/debug -name '*.apk' | head -1)"
+          set -euo pipefail
+          APK="$(find app/build/outputs/apk/release -name '*.apk' -print -quit)"
+          test -f "$APK"
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
           test -x "$APKSIGNER"
           "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/samdrive-cert.txt
@@ -109,12 +111,17 @@ jobs:
       - name: Verify APK manifest and checksum
         run: |
           set -euo pipefail
-          APK="$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          APK="$(find app/build/outputs/apk/release -name '*.apk' -print -quit)"
           AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt -print | sort -V | tail -1)"
           test -x "$AAPT"
           mkdir -p app/build/reports/security
           "$AAPT" dump badging "$APK" | tee app/build/reports/security/apk-badging.txt
           grep -q "package: name='it.drive.app'" app/build/reports/security/apk-badging.txt
+          grep -q "versionName='1.0.0'" app/build/reports/security/apk-badging.txt
+          if grep -q '^application-debuggable' app/build/reports/security/apk-badging.txt; then
+            echo "Release APK is debuggable" >&2
+            exit 1
+          fi
           "$AAPT" dump xmltree "$APK" AndroidManifest.xml > app/build/reports/security/apk-manifest.txt
           sha256sum "$APK" > app/build/reports/security/apk-sha256.txt
           cp /tmp/samdrive-cert.txt app/build/reports/security/apk-signature.txt
@@ -129,6 +136,6 @@ jobs:
         run: rm -f samdrive.jks
       - uses: actions/upload-artifact@v4
         with:
-          name: SamDrive-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: SamDrive-1.0.0-personal
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error

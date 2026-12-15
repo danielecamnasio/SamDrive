@@ -593,6 +593,42 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+    private var scanParent:String?=null
+    private var scanAccount:String?=null
+    private val scanLauncher=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()){result->
+        val parent=scanParent;val email=scanAccount
+        scanParent=null;scanAccount=null
+        if(result.resultCode==RESULT_OK){
+            val pdf=com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pdf
+            if(pdf==null)operationMessage("Scansiona","Nessun PDF ricevuto.")
+            else if(parent==null || email==null || email!=accountLabel)operationMessage("Scansiona","Account o destinazione non disponibili.")
+            else{
+                val name="Scansione "+java.text.SimpleDateFormat("yyyy-MM-dd HH-mm-ss",java.util.Locale.ITALY).format(java.util.Date())+".pdf"
+                runDriveOperation("Caricamento scansione",transfer=true){token->
+                    uploadDocument(token,parent,pdf.uri,name,"application/pdf")
+                    "Scansione salvata su Drive"
+                }
+            }
+        }
+    }
+    private fun startScan(){
+        val email=accountLabel
+        if(email==null || accessToken==null){operationMessage("Scansiona","Collega un account Google Drive.");return}
+        if(operationBusy)return
+        scanAccount=email;scanParent=folders.lastOrNull()?.id ?: "root"
+        val options=com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true)
+            .setPageLimit(20)
+            .setResultFormats(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+            .setScannerMode(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build()
+        com.google.mlkit.vision.documentscanner.GmsDocumentScanning.getClient(options).getStartScanIntent(this)
+            .addOnSuccessListener(this){sender->
+                if(!isFinishing && !isDestroyed)runCatching{scanLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build())}
+                    .onFailure{scanParent=null;scanAccount=null;operationMessage("Scansiona","Impossibile avviare lo scanner.")}
+            }
+            .addOnFailureListener(this){scanParent=null;scanAccount=null;operationMessage("Scansiona","Scanner non disponibile. Verifica Google Play Services e la connessione.")}
+    }
     private fun startUpload(){
         val email=accountLabel
         if(accessToken==null || email==null){operationMessage("Caricamento","Collega un account Google Drive.");return}
@@ -600,7 +636,7 @@ class MainActivity : AppCompatActivity() {
         uploadParent=folders.lastOrNull()?.id ?: "root";uploadAccount=email
         uploadPicker.launch(arrayOf("*/*"))
     }
-    private fun uploadDocument(token:String,parent:String,uri:android.net.Uri){
+    private fun uploadDocument(token:String,parent:String,uri:android.net.Uri,forcedName:String?=null,forcedMime:String?=null){
         var name="File"
         var size:Long?=null
         contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME,android.provider.OpenableColumns.SIZE),null,null,null)?.use{c->
@@ -609,7 +645,8 @@ class MainActivity : AppCompatActivity() {
                 if(!c.isNull(1))size=c.getLong(1).takeIf{it>=0}
             }
         }
-        val mime=(contentResolver.getType(uri) ?: "application/octet-stream").takeIf{!it.contains('\r') && !it.contains('\n')} ?: "application/octet-stream"
+        name=forcedName ?: name
+        val mime=(forcedMime ?: contentResolver.getType(uri) ?: "application/octet-stream").takeIf{!it.contains('\r') && !it.contains('\n')} ?: "application/octet-stream"
         val json=org.json.JSONObject().put("name",uniqueDriveName(token,parent,name)).put("parents",org.json.JSONArray().put(parent))
         val boundary="samdrive_"+java.util.UUID.randomUUID().toString()
         val prefix=("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$json\r\n--$boundary\r\nContent-Type: $mime\r\n\r\n").toByteArray(Charsets.UTF_8)
@@ -1558,7 +1595,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10),dp(10),dp(10),dp(10))
             elevation=dp(3).toFloat()
             contentDescription="Carica file"
-            setOnClickListener{sheet("Nuovo",listOf("Cartella","Carica file","Scansiona")){i->when(i){0->createFolder();1->startUpload();else->unavailable()}}}
+            setOnClickListener{sheet("Nuovo",listOf("Cartella","Carica file","Scansiona")){i->when(i){0->createFolder();1->startUpload();else->startScan()}}}
         }
         if(!selecting && tab!=4)root.addView(fab,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.BOTTOM or Gravity.RIGHT).apply{rightMargin=dp(20);bottomMargin=dp(92)})
         if(selecting){root.addView(selectionBar(),FrameLayout.LayoutParams(-1,dp(64),Gravity.BOTTOM).apply{setMargins(dp(24),0,dp(24),dp(16))})}else run {

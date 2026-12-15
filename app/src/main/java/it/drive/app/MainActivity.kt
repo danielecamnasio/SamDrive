@@ -259,13 +259,217 @@ class MainActivity : AppCompatActivity() {
             2->confirmOperation("Sposta nel cestino","Spostare "+entries.size+" elementi nel cestino?"){setTrashed(entries,true)}
             else->sheet("Altro",listOf("Condividi","Rinomina",if(entries.all{it.starred})"Rimuovi da Speciali" else "Aggiungi a Speciali","Gestisci accesso","Rendi disponibile offline","Scarica")){choice->
                 when(choice){
+                    0->shareEntries(entries)
                     1->renameEntry(entries)
                     2->setStarred(entries,!entries.all{it.starred})
+                    3->manageAccess(entries)
                     5->startDownload(entries)
                     else->unavailable()
                 }
             }
         }
+    }
+    private fun driveLink(e:Entry):String{
+        if(e.web.isNotBlank())return e.web
+        val builder=if(e.kind=="folder")android.net.Uri.parse("https://drive.google.com/drive/folders/"+android.net.Uri.encode(e.id.orEmpty())).buildUpon()
+            else android.net.Uri.parse("https://drive.google.com/open").buildUpon().appendQueryParameter("id",e.id.orEmpty())
+        if(e.resourceKey.isNotBlank())builder.appendQueryParameter("resourcekey",e.resourceKey)
+        return builder.build().toString()
+    }
+    private fun shareEntries(entries:List<Entry>){
+        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Condividi","Seleziona file di Google Drive.");return}
+        sheet("Condividi",listOf("Copia link","Condividi tramite Android","Invita tramite email","Gestisci accesso")){choice->
+            when(choice){
+                0->{
+                    val text=entries.joinToString("\n"){driveLink(it)}
+                    val clipboard=getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link Google Drive",text))
+                    Toast.makeText(this,"Link copiati. Le autorizzazioni non sono cambiate.",Toast.LENGTH_SHORT).show()
+                }
+                1->{
+                    val text=entries.joinToString("\n\n"){it.name+"\n"+driveLink(it)}
+                    val intent=android.content.Intent(android.content.Intent.ACTION_SEND).apply{
+                        type="text/plain";putExtra(android.content.Intent.EXTRA_TEXT,text)
+                    }
+                    runCatching{startActivity(android.content.Intent.createChooser(intent,"Condividi link"))}
+                        .onFailure{operationMessage("Condividi","Nessuna app disponibile.")}
+                }
+                2->invitePeople(entries)
+                3->manageAccess(entries)
+            }
+        }
+    }
+    private val shareRoles=arrayOf("reader","commenter","writer")
+    private val shareRoleLabels=arrayOf("Lettore","Commentatore","Editor")
+    private fun roleLabel(role:String):String=when(role){
+        "reader"->"Lettore";"commenter"->"Commentatore";"writer"->"Editor";"owner"->"Proprietario"
+        "organizer"->"Gestore";"fileOrganizer"->"Gestore dei contenuti";else->role
+    }
+    private data class DrivePermission(val id:String,val type:String,val role:String,val label:String,val inherited:Boolean,val discoverable:Boolean,val deleted:Boolean)
+    private fun permissionCollection(e:Entry)=filePath(e.id!!)+"/permissions"
+    private fun permissionPath(e:Entry,p:DrivePermission)=permissionCollection(e)+"/"+android.net.Uri.encode(p.id)+"?supportsAllDrives=true"
+    private fun listPermissions(token:String,e:Entry):List<DrivePermission>{
+        val items=mutableListOf<DrivePermission>()
+        var page:String?=null
+        do{
+            val builder=android.net.Uri.parse("https://www.googleapis.com/drive/v3/"+permissionCollection(e)).buildUpon()
+                .appendQueryParameter("supportsAllDrives","true")
+                .appendQueryParameter("pageSize","100")
+                .appendQueryParameter("fields","nextPageToken,permissions(id,type,role,emailAddress,displayName,domain,deleted,allowFileDiscovery,permissionDetails(inherited))")
+            page?.let{builder.appendQueryParameter("pageToken",it)}
+            val json=driveJson(token,permissionCollection(e)+"?"+builder.build().encodedQuery)
+            val array=json.optJSONArray("permissions") ?: org.json.JSONArray()
+            for(i in 0 until array.length()){
+                val p=array.getJSONObject(i)
+                val type=p.optString("type")
+                val details=p.optJSONArray("permissionDetails")
+                val inherited=details!=null && details.length()>0 && (0 until details.length()).all{details.optJSONObject(it)?.optBoolean("inherited")==true}
+                val label=when(type){
+                    "anyone"->"Chiunque abbia il link"
+                    "domain"->p.optString("domain").ifBlank{"Dominio"}
+                    else->listOf(p.optString("displayName"),p.optString("emailAddress")).filter{it.isNotBlank()}.distinct().joinToString(" · ").ifBlank{"Utente o gruppo"}
+                }
+                items.add(DrivePermission(p.getString("id"),type,p.getString("role"),label,inherited,p.optBoolean("allowFileDiscovery"),p.optBoolean("deleted")))
+            }
+            page=json.optString("nextPageToken").takeIf{it.isNotBlank()}
+        }while(page!=null)
+        return items
+    }
+    private fun <T> sharingRequest(title:String,work:(String)->T,success:(T)->Unit){
+        val token=accessToken
+        val email=accountLabel
+        if(token==null || email==null || demo){operationMessage(title,"Collega un account Google Drive.");return}
+        if(operationBusy)return
+        operationBusy=true
+        val progress=AlertDialog.Builder(this).setTitle(title).setMessage("Operazione in corso…").setCancelable(false).show()
+        Thread{
+            val result=runCatching{work(token)}
+            runOnUiThread{
+                operationBusy=false
+                if(!isFinishing && !isDestroyed){
+                    progress.dismiss()
+                    if(accountLabel==email)result.onSuccess{success(it)}.onFailure{operationMessage(title,it.message?:"Operazione non riuscita")}
+                }
+            }
+        }.start()
+    }
+    private fun invitePeople(entries:List<Entry>,after:(()->Unit)?=null){
+        val email=accountLabel ?: return
+        val input=AppCompatEditText(this).apply{
+            hint="Indirizzo email";inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;isSingleLine=true
+        }
+        val roles=RadioGroup(this).apply{
+            orientation=RadioGroup.VERTICAL
+            shareRoleLabels.forEachIndexed{i,label->addView(RadioButton(this@MainActivity).apply{id=100+i;text=label;setTextColor(ink)})}
+            check(100)
+        }
+        val notify=CheckBox(this).apply{text="Invia notifica via email";isChecked=true;setTextColor(ink)}
+        val body=col().apply{
+            setPadding(dp(20),dp(8),dp(20),dp(12))
+            addView(txt("Concedi l'accesso a "+entries.size+" elementi.",14f,false,muted))
+            addView(input);addView(roles);addView(notify)
+        }
+        val d=AlertDialog.Builder(this).setTitle("Invita persone").setView(body).setNegativeButton("Annulla",null).setPositiveButton("Invita",null).show()
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val recipient=input.text.toString().trim()
+            if(!android.util.Patterns.EMAIL_ADDRESS.matcher(recipient).matches()){input.error="Inserisci un indirizzo email valido";return@setOnClickListener}
+            val index=(roles.checkedRadioButtonId-100).coerceIn(0,2)
+            val send=notify.isChecked
+            d.dismiss()
+            confirmOperation("Conferma condivisione","Concedere a $recipient il ruolo "+shareRoleLabels[index]+" su "+entries.size+" elementi?"){
+                if(accountLabel!=email){operationMessage("Condividi","Account cambiato.");return@confirmOperation}
+                sharingRequest("Invita persone",{token->
+                    var done=0
+                    try{for(e in entries){
+                        val bodyJson=org.json.JSONObject().put("type","user").put("role",shareRoles[index]).put("emailAddress",recipient)
+                        driveJson(token,permissionCollection(e)+"?supportsAllDrives=true&sendNotificationEmail="+send,"POST",bodyJson);done++
+                    }}catch(error:Exception){throw java.io.IOException("$done di "+entries.size+" elementi condivisi. "+(error.message?:"Errore"),error)}
+                    done
+                }){done->Toast.makeText(this,"$done elementi condivisi",Toast.LENGTH_SHORT).show();after?.invoke()}
+            }
+        }
+    }
+    private data class AccessSnapshot(val permissions:List<DrivePermission>,val canShare:Boolean)
+    private fun manageAccess(entries:List<Entry>){
+        if(entries.isEmpty() || entries.any{it.id==null})return
+        if(entries.size!=1){operationMessage("Gestisci accesso","Seleziona un singolo file o cartella per gestire le autorizzazioni.");return}
+        val e=entries.first()
+        sharingRequest("Gestisci accesso",{token->
+            val info=driveJson(token,filePath(e.id!!)+"?supportsAllDrives=true&fields=capabilities(canShare)")
+            AccessSnapshot(listPermissions(token,e),info.optJSONObject("capabilities")?.optBoolean("canShare")==true)
+        }){snapshot->showAccess(e,snapshot)}
+    }
+    private fun showAccess(e:Entry,snapshot:AccessSnapshot){
+        val email=accountLabel ?: return
+        val permissions=snapshot.permissions
+        val body=col().apply{setPadding(dp(16),dp(8),dp(16),dp(16))}
+        val scroll=ScrollView(this).apply{addView(body)}
+        val d=AlertDialog.Builder(this).setTitle("Gestisci accesso").setView(scroll).setPositiveButton("Chiudi",null).create()
+        fun reopen(){if(accountLabel==email)manageAccess(listOf(e))}
+        body.addView(txt(e.name,18f,true))
+        body.addView(txt(if(snapshot.canShare)"Persone con accesso" else "Persone con accesso · sola consultazione",15f,true,muted).apply{setPadding(0,dp(16),0,dp(8))})
+        val people=permissions.filter{it.type!="anyone"}
+        if(people.isEmpty())body.addView(txt("Nessuna persona elencata",14f,false,muted))
+        for(p in people){
+            val editable=snapshot.canShare && !p.inherited && !p.deleted && p.role in shareRoles
+            val line=col().apply{
+                setPadding(dp(4),dp(10),dp(4),dp(10))
+                addView(txt(p.label,16f,true))
+                addView(txt(roleLabel(p.role)+(if(p.inherited)" · Ereditato" else "")+(if(p.deleted)" · Account eliminato" else ""),14f,false,muted))
+                if(editable)addView(button("Modifica accesso"){d.dismiss();editPermission(e,p,email){reopen()}})
+            }
+            body.addView(line);body.addView(menuSeparator(),LinearLayout.LayoutParams(-1,dp(8)))
+        }
+        if(snapshot.canShare)body.addView(button("+ Aggiungi persone"){d.dismiss();invitePeople(listOf(e)){reopen()}})
+        body.addView(txt("Accesso generale",18f,true).apply{setPadding(0,dp(18),0,dp(8))})
+        val public=permissions.filter{it.type=="anyone"}
+        val domain=permissions.any{it.type=="domain"}
+        body.addView(txt(if(public.isEmpty())(if(domain)"Accesso limitato al dominio e alle persone autorizzate" else "Limitato") else "Chiunque abbia il link",16f,true))
+        body.addView(txt(if(public.isEmpty())"Il link non concede accesso a nuovi utenti." else public.joinToString(" · "){roleLabel(it.role)+(if(it.inherited)" (ereditato)" else "")+(if(it.discoverable)" · Ricercabile" else "")},14f,false,muted))
+        if(snapshot.canShare){
+            if(public.isEmpty())body.addView(button("Consenti accesso tramite link"){d.dismiss();changeGeneralAccess(e,emptyList(),email){reopen()}})
+            else if(public.none{it.inherited}){
+                body.addView(button("Modifica accesso tramite link"){d.dismiss();changeGeneralAccess(e,public,email){reopen()}})
+                body.addView(button("Limita accesso"){d.dismiss();confirmOperation("Limita accesso","Rimuovere l'accesso a chiunque abbia il link? Gli accessi individuali restano invariati."){
+                    if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
+                    sharingRequest("Limita accesso",{token->for(p in public)driveJson(token,permissionPath(e,p),"DELETE");Unit}){reopen()}
+                }})
+            }else body.addView(txt("L'accesso pubblico è ereditato. Modificalo nella cartella di origine.",14f,false,muted))
+        }
+        body.addView(button("Copia link"){
+            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Link Google Drive",driveLink(e)))
+            Toast.makeText(this,"Link copiato",Toast.LENGTH_SHORT).show()
+        })
+        d.show()
+    }
+    private fun editPermission(e:Entry,p:DrivePermission,email:String,after:()->Unit){
+        if(p.inherited || p.deleted || p.role !in shareRoles)return
+        val options=shareRoleLabels.toList()+listOf("Rimuovi accesso")
+        AlertDialog.Builder(this).setTitle(p.label).setItems(options.toTypedArray()){_,i->
+            if(i==3)confirmOperation("Rimuovi accesso","Revocare l'accesso a "+p.label+"?"){
+                if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
+                sharingRequest("Rimuovi accesso",{token->driveJson(token,permissionPath(e,p),"DELETE")}){after()}
+            }else if(shareRoles[i]!=p.role)confirmOperation("Modifica accesso","Assegnare a "+p.label+" il ruolo "+shareRoleLabels[i]+"?"){
+                if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
+                sharingRequest("Modifica accesso",{token->driveJson(token,permissionPath(e,p),"PATCH",org.json.JSONObject().put("role",shareRoles[i]))}){after()}
+            }else after()
+        }.setNegativeButton("Annulla"){_,_->after()}.show()
+    }
+    private fun changeGeneralAccess(e:Entry,public:List<DrivePermission>,email:String,after:()->Unit){
+        if(public.any{it.inherited})return
+        AlertDialog.Builder(this).setTitle("Chiunque abbia il link").setItems(shareRoleLabels){_,i->
+            confirmOperation("Conferma accesso tramite link","Chiunque ottenga il link potrà accedere come "+shareRoleLabels[i]+", anche senza invito personale. Continuare?"){
+                if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
+                sharingRequest("Accesso tramite link",{token->
+                    val existing=listPermissions(token,e).filter{it.type=="anyone"}
+                    if(existing.any{it.inherited})throw java.io.IOException("Accesso ereditato: modificalo nella cartella di origine.")
+                    val body=org.json.JSONObject().put("role",shareRoles[i]).put("allowFileDiscovery",false)
+                    if(existing.isEmpty())driveJson(token,permissionCollection(e)+"?supportsAllDrives=true","POST",body.put("type","anyone"))
+                    else for(p in existing)driveJson(token,permissionPath(e,p),"PATCH",body)
+                    Unit
+                }){after()}
+            }
+        }.setNegativeButton("Annulla"){_,_->after()}.show()
     }
     private fun confirmOperation(title:String,message:String,action:()->Unit){
         AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Annulla",null).setPositiveButton("Conferma"){_,_->action()}.show()
@@ -820,7 +1024,7 @@ class MainActivity : AppCompatActivity() {
                     val uri=android.net.Uri.parse("https://www.googleapis.com/drive/v3/files").buildUpon()
                         .appendQueryParameter("q",filter)
                         .apply{if(currentTab==0)appendQueryParameter("orderBy","viewedByMeTime desc")}
-                        .appendQueryParameter("fields","nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,thumbnailLink,starred)")
+                        .appendQueryParameter("fields","nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,thumbnailLink,starred,resourceKey)")
                         .appendQueryParameter("pageSize","100")
                         .apply{page?.let{appendQueryParameter("pageToken",it)}}.build()
                     val connection=java.net.URL(uri.toString()).openConnection() as java.net.HttpURLConnection
@@ -855,7 +1059,7 @@ class MainActivity : AppCompatActivity() {
                             else->"$size B"
                         }
                         val modified=runCatching{java.time.Instant.parse(item.getString("modifiedTime")).toEpochMilli()}.getOrNull()
-                        entries.add(Entry(item.getString("name"),detail,kind,modified,item.getString("id"),size,item.optString("webViewLink"),item.optString("thumbnailLink"),mime,item.optBoolean("starred")))
+                        entries.add(Entry(item.getString("name"),detail,kind,modified,item.getString("id"),size,item.optString("webViewLink"),item.optString("thumbnailLink"),mime,item.optBoolean("starred"),item.optString("resourceKey")))
                     }
                     page=json.optString("nextPageToken").takeIf{it.isNotBlank()}
                 }while(page!=null && currentTab!=0)
@@ -908,7 +1112,7 @@ class MainActivity : AppCompatActivity() {
     private val bg get()=if(dark) 0xff141318.toInt() else 0xfff5f2fb.toInt()
     private val card get()=if(dark) 0xff25232d.toInt() else 0xfffdfbff.toInt()
     private val accent get()=if(dark) 0xffbd98f4.toInt() else 0xffa574eb.toInt()
-    data class Entry(val name:String,val detail:String,val kind:String,val modified:Long?=null,val id:String?=null,val size:Long?=null,val web:String="",val thumbnail:String="",val mime:String="",val starred:Boolean=false)
+    data class Entry(val name:String,val detail:String,val kind:String,val modified:Long?=null,val id:String?=null,val size:Long?=null,val web:String="",val thumbnail:String="",val mime:String="",val starred:Boolean=false,val resourceKey:String="")
     private val examples=listOf(Entry("Documenti","12 elementi","folder"),Entry("Foto","428 elementi","folder"),Entry("Progetti","5 elementi","folder"),Entry("Backup","2 elementi","folder"),Entry("Manuale Drive.pdf","2,8 MB","pdf"),Entry("Note riunione.docx","1,1 MB","doc"),Entry("Budget.xlsx","582 KB","sheet"))
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun col()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -1306,7 +1510,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun fileMenu(e:Entry)=sheet(e.name,listOf("Condividi","Gestisci accesso","Aggiungi a Speciali","Rendi disponibile offline","Rinomina","Sposta","Copia","Elimina")){notice()}
+    private fun fileMenu(e:Entry)=sheet(e.name,listOf("Condividi","Gestisci accesso",if(e.starred)"Rimuovi da Speciali" else "Aggiungi a Speciali","Rendi disponibile offline","Rinomina","Sposta","Copia","Elimina")){i->if(e.id==null){unavailable()}else when(i){0->shareEntries(listOf(e));1->manageAccess(listOf(e));2->setStarred(listOf(e),!e.starred);4->renameEntry(listOf(e));5->chooseDestination(listOf(e),false);6->chooseDestination(listOf(e),true);7->confirmOperation("Cestino","Spostare "+e.name+" nel cestino?"){setTrashed(listOf(e),true)};else->unavailable()}}
     private fun entry(e:Entry,compact:Boolean=false):LinearLayout{
         val r=if(compact)col() else row();r.setPadding(dp(8),dp(10),dp(8),dp(10));r.addView(fileIcon(e))
         val t=col().apply{setPadding(dp(12),0,0,0);addView(txt(e.name,15f,true));addView(txt(e.detail,13f,false,muted))}

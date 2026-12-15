@@ -13,10 +13,12 @@ if not coords:
 # SESL is a fork; an upstream version match cannot establish fork safety.
 unverified = [c for c in coords if c.startswith("sesl.")]
 public = [c for c in coords if c not in unverified]
+upstream = {c: c.removeprefix("sesl.").split("+", 1)[0] for c in unverified}
+scan = sorted(set(coords) | set(upstream.values()))
 results = []
 errors = []
-for start in range(0, len(public), 100):
-    batch = public[start:start+100]
+for start in range(0, len(scan), 100):
+    batch = scan[start:start+100]
     queries = []
     for c in batch:
         g, a, v = c.split(":", 2)
@@ -34,12 +36,14 @@ for start in range(0, len(public), 100):
     except Exception as exc:
         errors.append(str(exc))
 report = {"resolved": len(coords), "checked": len(results), "unverified_forks": unverified,
+          "fork_upstream_reference": upstream,
+          "coverage_note": "Exact fork and inferred upstream coordinates checked for known advisories. Neither absence of advisories nor version labels establish fork security or patch equivalence.",
           "errors": errors, "results": results}
 output = pathlib.Path(sys.argv[2])
 output.parent.mkdir(parents=True, exist_ok=True)
 output.write_text(json.dumps(report, indent=2))
 hits = sum(bool(r["advisories"]) for r in results)
-print(f"Resolved {len(coords)}; checked {len(results)}; advisory matches {hits}; forks needing review {len(unverified)}")
+print(f"Resolved {len(coords)}; checked {len(results)}; advisory matches {hits}; forks needing source/binary review {len(unverified)}")
 for row in results:
     if row["advisories"]:
         print(row["coordinate"], ", ".join(row["advisories"]))

@@ -54,6 +54,9 @@ class MainActivity : AppCompatActivity() {
     }
     override fun onDestroy(){
         refreshHandler.removeCallbacks(refreshTask)
+        loadGeneration++
+        imagePool.shutdownNow();thumbnailPool.shutdownNow();thumbnails.evictAll();thumbnailWaiters.clear()
+        transferState?.let{state->state.cancelled=true;state.connection?.let{conn->Thread{runCatching{conn.disconnect()}}.start()}}
         super.onDestroy()
     }
     private class UnauthorizedToken:java.io.IOException()
@@ -142,7 +145,7 @@ class MainActivity : AppCompatActivity() {
                         val wasRestoring=restoringSession
                         accessToken=token;accountLabel=label;connecting=false;restoringSession=false;demo=false
                         sessionPrefs.edit().putString("account_email",label).apply()
-                        tokenCheckedAt=android.os.SystemClock.elapsedRealtime();retryUnauthorized=false;scheduleRefresh()
+                        tokenCheckedAt=android.os.SystemClock.elapsedRealtime();retryUnauthorized=false;scheduleRefresh();OfflineStore.schedule(this)
                         val retryFiles=filesRetryPending;filesRetryPending=false
                         loadRootFiles(retryFiles)
                         if(settingsOpen)settings() else render()
@@ -165,6 +168,8 @@ class MainActivity : AppCompatActivity() {
             accessToken=null;accountLabel=null;tokenCheckedAt=0L
             restoringSession=false;retryUnauthorized=false;connecting=false
             sessionPrefs.edit().remove("account_email").apply()
+            OfflineStore.cancel(this);OfflineStore.clear(this,email);java.io.File(cacheDir,"offline-open").deleteRecursively();thumbnailDisk().deleteRecursively()
+            selecting=false;selected.clear()
             query="";demo=false;folders.clear();globalSearch=false;quotaText="Spazio non disponibile";quotaPercent=0
             thumbnails.evictAll();folderCounts.clear();loadGeneration++;realEntries=emptyList();filesLoaded=false;filesLoading=false;filesError=null;filesRetryPending=false
             if(settingsOpen)settings() else render()
@@ -180,7 +185,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun confirmDisconnect(){
         AlertDialog.Builder(this).setTitle("Disconnetti account")
-            .setMessage("Vuoi scollegare l’account e revocare l’accesso di SamDrive a Google Drive? I file su Drive non verranno eliminati.")
+            .setMessage("Vuoi scollegare l’account e revocare l’accesso di SamDrive a Google Drive? Le copie offline locali verranno rimosse; i file su Drive non verranno eliminati.")
             .setPositiveButton("Disconnetti"){_,_->disconnectGoogle()}
             .setNegativeButton("Annulla",null).show()
     }
@@ -263,6 +268,7 @@ class MainActivity : AppCompatActivity() {
                     1->renameEntry(entries)
                     2->setStarred(entries,!entries.all{it.starred})
                     3->manageAccess(entries)
+                    4->makeOffline(entries)
                     5->startDownload(entries)
                     else->unavailable()
                 }
@@ -715,7 +721,7 @@ class MainActivity : AppCompatActivity() {
         checkTransfer()
         val base=if(upload)"https://www.googleapis.com/upload/drive/v3/" else "https://www.googleapis.com/drive/v3/"
         return (java.net.URL(base+path).openConnection() as java.net.HttpURLConnection).apply{
-            requestMethod=method;connectTimeout=20000;readTimeout=60000
+            requestMethod=method;connectTimeout=20000;readTimeout=60000;instanceFollowRedirects=false
             setRequestProperty("Authorization","Bearer $token")
             transferState?.connection=this
             checkTransfer()
@@ -727,6 +733,9 @@ class MainActivity : AppCompatActivity() {
             401->"Sessione Google scaduta. Riprova dopo aver ricollegato l'account."
             403->"Google Drive ha negato l'operazione. Verifica spazio e autorizzazioni."
             404->"File o cartella non disponibile."
+            409->"Conflitto: aggiorna l’elenco e riprova."
+            429->"Troppe richieste a Google Drive. Riprova tra poco."
+            in 500..599->"Google Drive temporaneamente non disponibile. Riprova."
             else->"Errore Google Drive ($code)"
         })
     }
@@ -941,6 +950,97 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+    private fun offlineAccount()=sessionPrefs.getString("account_email",null)
+    private fun offlineItems():List<OfflineStore.Saved> = offlineAccount()?.let{OfflineStore.list(this,it)} ?: emptyList()
+    private fun makeOffline(entries:List<Entry>){
+        val email=accountLabel
+        if(email==null || accessToken==null || demo){operationMessage("Offline","Collega un account Google Drive.");return}
+        if(entries.isEmpty() || entries.any{it.id==null || it.kind=="folder"}){operationMessage("Offline","Seleziona uno o più file. Le cartelle intere non sono ancora supportate offline.");return}
+        if(!OfflineStore.allowed(this)){operationMessage("Offline","La rete attuale non è consentita dalle preferenze di sincronizzazione. Modificale in Impostazioni Drive.");return}
+        confirmOperation("Disponibilità offline","Salvare una copia locale di "+entries.size+" file? Le copie sono di sola lettura e si aggiornano dal cloud."){
+            runDriveOperation("Salvataggio offline",refresh=true,transfer=true){token->
+                var done=0
+                try{for(e in entries){checkTransfer();transferProgress(e.name,-1,true);OfflineStore.save(this,email,e.id!!,token,cancelled={transferState?.cancelled==true});done++}}
+                catch(error:Exception){throw java.io.IOException("$done di "+entries.size+" file disponibili offline. "+(error.message?:"Errore"),error)}
+                OfflineStore.schedule(this)
+                "$done file disponibili offline"
+            }
+        }
+    }
+    private fun syncOfflineNow(){
+        val email=accountLabel
+        if(email==null || accessToken==null){operationMessage("Sincronizza","Collega un account Google Drive.");return}
+        if(!OfflineStore.allowed(this)){operationMessage("Sincronizza","Rete non consentita dalle preferenze di sincronizzazione.");return}
+        if(offlineItems().isEmpty()){operationMessage("Sincronizza","Nessun file disponibile offline.");return}
+        runDriveOperation("Sincronizzazione offline",refresh=false,transfer=true){token->
+            val result=OfflineStore.sync(this,email,token){transferState?.cancelled==true}
+            if(transferState?.cancelled==true)throw java.io.InterruptedIOException("Sincronizzazione annullata")
+            OfflineStore.schedule(this)
+            "File aggiornati: "+result.first+" · Non aggiornati: "+result.second
+        }
+    }
+    private fun openSaved(item:OfflineStore.Saved){
+        val email=offlineAccount() ?: return
+        val current=OfflineStore.get(this,email,item.id)
+        if(current==null){operationMessage("Offline","Copia non disponibile.");return}
+        if(operationBusy)return
+        operationBusy=true
+        val progress=AlertDialog.Builder(this).setTitle("Offline").setMessage("Apertura copia locale…").setCancelable(false).show()
+        Thread{
+            val result=runCatching{
+                val safe=current.name.replace('/','_').replace('\\','_').take(180).let{if(it.isBlank() || it=="." || it=="..")"File" else it}
+                val dir=java.io.File(java.io.File(cacheDir,"offline-open"),java.util.UUID.randomUUID().toString()).apply{mkdirs()}
+                val target=java.io.File(dir,safe)
+                current.file.copyTo(target)
+                androidx.core.content.FileProvider.getUriForFile(this,"it.drive.app.offlinefiles",target)
+            }
+            runOnUiThread{
+                operationBusy=false
+                if(!isFinishing && !isDestroyed){
+                    progress.dismiss()
+                    if(offlineAccount()==email)result.onSuccess{uri->
+                        val intent=android.content.Intent(android.content.Intent.ACTION_VIEW).apply{
+                            setDataAndType(uri,current.mime);addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching{startActivity(intent)}.onFailure{operationMessage("Offline","Nessuna app in grado di aprire questo formato.")}
+                    }.onFailure{operationMessage("Offline",it.message?:"Copia non disponibile")}
+                }
+            }
+        }.start()
+    }
+    private fun showOffline(){
+        val email=offlineAccount()
+        if(email==null){operationMessage("Offline","Nessun account collegato.");return}
+        val items=OfflineStore.list(this,email)
+        val p=col().apply{setPadding(dp(16),dp(8),dp(16),dp(16))}
+        val scroll=ScrollView(this).apply{addView(p)}
+        val d=AlertDialog.Builder(this).setTitle("Disponibili offline").setView(scroll).setPositiveButton("Chiudi",null).create()
+        p.addView(txt(formatSize(items.sumOf{it.file.length()})+" di 1 GB · Copie di sola lettura",14f,false,muted))
+        if(items.isEmpty())p.addView(txt("Nessun file salvato offline.",16f))
+        for(item in items){
+            p.addView(row().apply{
+                addView(col().apply{
+                    setPadding(0,dp(8),0,dp(8));addView(txt(item.name,16f,true));addView(txt(formatSize(item.file.length()),13f,false,muted))
+                    setOnClickListener{openSaved(item)}
+                },LinearLayout.LayoutParams(0,-2,1f))
+                addView(button("Rimuovi"){confirmOperation("Rimuovi copia offline","Eliminare solo la copia locale? Il file su Google Drive non verrà modificato."){
+                    if(offlineAccount()==email){OfflineStore.remove(this@MainActivity,email,item.id);OfflineStore.schedule(this@MainActivity);d.dismiss();showOffline()}
+                }})
+            })
+            p.addView(menuSeparator(),LinearLayout.LayoutParams(-1,dp(8)))
+        }
+        d.show()
+    }
+    private fun clearOffline(){
+        val email=offlineAccount() ?: return
+        confirmOperation("Cancella file offline","Rimuovere tutte le copie locali? I file originali su Google Drive non verranno modificati."){
+            if(offlineAccount()==email){
+                OfflineStore.cancel(this);OfflineStore.clear(this,email)
+                java.io.File(cacheDir,"offline-open").deleteRecursively()
+                if(settingsOpen)settings()
+            }
+        }
+    }
     private fun startDownload(entries:List<Entry>){
         val email=accountLabel
         if(accessToken==null || email==null){operationMessage("Download","Collega un account Google Drive.");return}
@@ -960,13 +1060,14 @@ class MainActivity : AppCompatActivity() {
     private var filesLoading=false
     private var filesError:String?=null
     private var filesLoaded=false
-    private var loadGeneration=0
+    @Volatile private var loadGeneration=0
     private val folderCounts=mutableMapOf<String,Int>()
     private fun fetchFolderCounts(token:String,email:String,generation:Int,entries:List<Entry>){
         val ids=entries.filter{it.kind=="folder"}.mapNotNull{it.id}.distinct()
         if(ids.isEmpty())return
         Thread{
             for(batch in ids.chunked(12)){
+                if(generation!=loadGeneration || Thread.currentThread().isInterrupted)break
                 val counts=batch.associateWith{0}.toMutableMap()
                 val clause=batch.joinToString(" or "){"'"+queryLiteral(it)+"' in parents"}
                 val result=runCatching{
@@ -1021,6 +1122,7 @@ class MainActivity : AppCompatActivity() {
                 val entries=mutableListOf<Entry>()
                 var page:String?=null
                 do{
+                    if(generation!=loadGeneration)return@Thread
                     val uri=android.net.Uri.parse("https://www.googleapis.com/drive/v3/files").buildUpon()
                         .appendQueryParameter("q",filter)
                         .apply{if(currentTab==0)appendQueryParameter("orderBy","viewedByMeTime desc")}
@@ -1123,15 +1225,42 @@ class MainActivity : AppCompatActivity() {
     private fun section(body:LinearLayout,s:String){body.addView(txt(s,20f,true).apply{setPadding(0,dp(22),0,dp(12))})}
     private fun panel()=col().apply{background=shape(card,24);setPadding(dp(16),dp(12),dp(16),dp(12))}
     private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Drive").setMessage("La connessione Google Drive non è ancora implementata.").setPositiveButton("OK",null).show()}
-    override fun onCreate(state:Bundle?){super.onCreate(state);tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;demo=state?.getBoolean("demo")?:false;restoreSession();render()}
+    override fun onCreate(state:Bundle?){super.onCreate(state);Thread{val cutoff=System.currentTimeMillis()-24*60*60*1000L;cacheDir.listFiles()?.filter{it.name.startsWith("samdrive-preview-") || it.name.startsWith("samdrive-download-") || it.name.startsWith("offline-stage-")}?.filter{it.lastModified()<cutoff}?.forEach{it.delete()};java.io.File(cacheDir,"offline-open").listFiles()?.filter{it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}}.start();tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;demo=state?.getBoolean("demo")?:false;restoreSession();render()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putBoolean("demo",demo);super.onSaveInstanceState(out)}
     private fun switch(i:Int){selecting=false;selected.clear();tab=i;folders.clear();query="";globalSearch=false;if(accessToken!=null)loadRootFiles();render()}
     private fun fallbackIcon(e:Entry)=txt(when(e.kind){"folder"->"▰";"pdf"->"PDF";"sheet"->"▦";"video"->"▶";"audio"->"♪";"text"->"TXT";else->"▤"},if(e.kind=="pdf" || e.kind=="text")12f else 25f,true,Color.WHITE).apply{gravity=Gravity.CENTER;background=shape(when(e.kind){"folder"->0xffe6ac25.toInt();"pdf"->0xffe63243.toInt();"sheet"->0xff24985a.toInt();"video"->0xff7954b6.toInt();"audio"->0xffb45382.toInt();"text"->0xff6a7584.toInt();else->0xff3567ee.toInt()},9);layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
     private val thumbnails=object:android.util.LruCache<String,android.graphics.Bitmap>(16*1024*1024){override fun sizeOf(key:String,value:android.graphics.Bitmap)=value.byteCount}
-    private val imagePool=java.util.concurrent.Executors.newFixedThreadPool(3)
+    private val imagePool=java.util.concurrent.Executors.newFixedThreadPool(2)
+    private val thumbnailPool=java.util.concurrent.Executors.newFixedThreadPool(2)
+    private val thumbnailWaiters=mutableMapOf<String,MutableList<java.lang.ref.WeakReference<ImageView>>>()
+    private fun thumbnailDisk()=java.io.File(cacheDir,"drive-thumbnails")
+    private fun readThumbnail(key:String):android.graphics.Bitmap?{
+        val f=java.io.File(thumbnailDisk(),OfflineStore.key(key)+".jpg")
+        if(!f.isFile)return null
+        return runCatching{android.graphics.BitmapFactory.decodeFile(f.absolutePath)?.also{f.setLastModified(System.currentTimeMillis())}}.getOrNull()
+    }
+    @Synchronized private fun writeThumbnail(key:String,bitmap:android.graphics.Bitmap){
+        runCatching{
+            val dir=thumbnailDisk().apply{mkdirs()}
+            val f=java.io.File(dir,OfflineStore.key(key)+".jpg")
+            val temp=java.io.File.createTempFile("thumb-",".tmp",dir)
+            try{temp.outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,82,it)};temp.renameTo(f)}finally{temp.delete()}
+            val files=dir.listFiles()?.filter{it.extension=="jpg"}?.sortedBy{it.lastModified()} ?: emptyList()
+            var size=files.sumOf{it.length()}
+            for(old in files){if(size<=48L*1024*1024)break;val length=old.length();if(old.delete())size-=length}
+        }
+    }
+    override fun onTrimMemory(level:Int){
+        super.onTrimMemory(level)
+        if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)thumbnails.trimToSize(4*1024*1024)
+    }
     private fun imageBitmap(url:String,token:String,max:Int):android.graphics.Bitmap? {
-        val c=java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        val parsed=java.net.URL(url)
+        val host=parsed.host.lowercase()
+        if(parsed.protocol!="https" || !(host=="www.googleapis.com" || host.endsWith(".googleusercontent.com")))return null
+        val c=parsed.openConnection() as java.net.HttpURLConnection
         try{
+            c.instanceFollowRedirects=false
             c.connectTimeout=15000;c.readTimeout=20000;c.setRequestProperty("Authorization","Bearer "+token)
             if(c.responseCode!=200)return null
             val bytes=c.inputStream.use{input->val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(8192);var total=0;while(true){val n=input.read(buffer);if(n<0)break;total+=n;if(total>25*1024*1024)return null;out.write(buffer,0,n)};out.toByteArray()}
@@ -1162,7 +1291,7 @@ class MainActivity : AppCompatActivity() {
             addView(fileIcon(e))
             val labels=col().apply{
                 setPadding(dp(18),0,0,0)
-                addView(txt(e.name,19f).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+                addView(txt(e.name+(if(e.id!=null && offlineAccount()?.let{OfflineStore.get(this@MainActivity,it,e.id)}!=null)"  ↓" else ""),19f).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
                 addView(row().apply{addView(txt(dateLabel(e),14f,false,muted),LinearLayout.LayoutParams(0,-2,1f));addView(if(e.kind=="folder")countLabel(e) else txt(e.detail,14f,false,muted))})
             }
             addView(labels,LinearLayout.LayoutParams(0,-2,1f))
@@ -1189,14 +1318,29 @@ class MainActivity : AppCompatActivity() {
         val id=e.id ?: return frame
         val key=(accountLabel ?: "")+":"+id+":"+e.modified
         thumbnails.get(key)?.let{image.setImageBitmap(it);return frame}
-        imagePool.execute{
-            val bitmap=runCatching{imageBitmap(e.thumbnail.ifBlank{"https://www.googleapis.com/drive/v3/files/$id?alt=media"},token,160)}.getOrNull()
-            if(bitmap!=null)runOnUiThread{if(accessToken==token && !isDestroyed){thumbnails.put(key,bitmap);image.setImageBitmap(bitmap)}}
+        val waiters=thumbnailWaiters[key]
+        val ref=java.lang.ref.WeakReference<ImageView>(image)
+        if(waiters!=null){waiters.add(ref);return frame}
+        thumbnailWaiters[key]=mutableListOf(ref)
+        val email=accountLabel
+        thumbnailPool.execute{
+            val bitmap=readThumbnail(key) ?: runCatching{
+                val url="https://www.googleapis.com/drive/v3/files/"+android.net.Uri.encode(id)+"?alt=media"
+                (if(e.thumbnail.isBlank())null else imageBitmap(e.thumbnail,token,160)) ?: imageBitmap(url,token,160)
+            }.getOrNull()?.also{if(OfflineStore.account(this)==email)writeThumbnail(key,it)}
+            runOnUiThread{
+                val targets=thumbnailWaiters.remove(key) ?: emptyList()
+                if(bitmap!=null && accountLabel==email && !isDestroyed){
+                    thumbnails.put(key,bitmap);targets.forEach{it.get()?.setImageBitmap(bitmap)}
+                }
+            }
         }
         return frame
     }
     private fun openEntry(e:Entry){
         if(e.id==null){notice();return}
+        val saved=offlineAccount()?.let{OfflineStore.get(this,it,e.id)}
+        if(saved!=null && (accessToken==null || !OfflineStore.allowed(this))){openSaved(saved);return}
         if(e.kind=="folder"){
             if(folders.isEmpty())folderOrigin=tab
             folders.add(e);tab=3;query="";globalSearch=false;loadRootFiles();render();return
@@ -1510,7 +1654,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun fileMenu(e:Entry)=sheet(e.name,listOf("Condividi","Gestisci accesso",if(e.starred)"Rimuovi da Speciali" else "Aggiungi a Speciali","Rendi disponibile offline","Rinomina","Sposta","Copia","Elimina")){i->if(e.id==null){unavailable()}else when(i){0->shareEntries(listOf(e));1->manageAccess(listOf(e));2->setStarred(listOf(e),!e.starred);4->renameEntry(listOf(e));5->chooseDestination(listOf(e),false);6->chooseDestination(listOf(e),true);7->confirmOperation("Cestino","Spostare "+e.name+" nel cestino?"){setTrashed(listOf(e),true)};else->unavailable()}}
+    private fun fileMenu(e:Entry)=sheet(e.name,listOf("Condividi","Gestisci accesso",if(e.starred)"Rimuovi da Speciali" else "Aggiungi a Speciali","Rendi disponibile offline","Rinomina","Sposta","Copia","Elimina")){i->if(e.id==null){unavailable()}else when(i){0->shareEntries(listOf(e));1->manageAccess(listOf(e));2->setStarred(listOf(e),!e.starred);3->makeOffline(listOf(e));4->renameEntry(listOf(e));5->chooseDestination(listOf(e),false);6->chooseDestination(listOf(e),true);7->confirmOperation("Cestino","Spostare "+e.name+" nel cestino?"){setTrashed(listOf(e),true)};else->unavailable()}}
     private fun entry(e:Entry,compact:Boolean=false):LinearLayout{
         val r=if(compact)col() else row();r.setPadding(dp(8),dp(10),dp(8),dp(10));r.addView(fileIcon(e))
         val t=col().apply{setPadding(dp(12),0,0,0);addView(txt(e.name,15f,true));addView(txt(e.detail,13f,false,muted))}
@@ -1605,12 +1749,33 @@ class MainActivity : AppCompatActivity() {
         item(sync,"Account Google",accountLabel?:"Nessun account collegato"){accountAction()}
         line(sync)
         item(sync,"Sincronizza usando",modes[prefs.getInt("sync_network",0).coerceIn(0,2)]){
-            AlertDialog.Builder(this).setTitle("Sincronizza usando").setSingleChoiceItems(modes,prefs.getInt("sync_network",0)){d,i->prefs.edit().putInt("sync_network",i).apply();d.dismiss();settings()}.setNegativeButton("Annulla",null).show()
+            AlertDialog.Builder(this).setTitle("Sincronizza usando").setSingleChoiceItems(modes,prefs.getInt("sync_network",0)){d,i->prefs.edit().putInt("sync_network",i).apply();OfflineStore.cancel(this);OfflineStore.schedule(this);d.dismiss();settings()}.setNegativeButton("Annulla",null).show()
         }
+        line(sync)
+        item(sync,"Sincronizzazione automatica",if(prefs.getBoolean("offline_auto",true))"Attiva · circa ogni ora" else "Disattivata"){
+            prefs.edit().putBoolean("offline_auto",!prefs.getBoolean("offline_auto",true)).apply()
+            OfflineStore.schedule(this);settings()
+        }
+        line(sync)
+        item(sync,"Sincronizza ora","Aggiorna le copie offline"){syncOfflineNow()}
         body.addView(sync)
+        heading("Archiviazione locale")
+        val local=group()
+        item(local,"File disponibili offline",offlineItems().size.toString()+" file · "+formatSize(offlineItems().sumOf{it.file.length()})+" / 1 GB"){showOffline()}
+        line(local)
+        item(local,"Rimuovi copie offline","Non elimina gli originali su Google Drive"){clearOffline()}
+        line(local)
+        item(local,"Svuota cache anteprime",formatSize(thumbnailDisk().listFiles()?.sumOf{it.length()} ?: 0L)){
+            confirmOperation("Svuota cache","Eliminare le miniature memorizzate? I file offline saranno conservati."){
+                thumbnails.evictAll();thumbnailDisk().deleteRecursively();settings()
+            }
+        }
+        body.addView(local)
         heading("Informazioni")
         val info=group()
         item(info,"Informazioni su Drive"){AlertDialog.Builder(this).setTitle("Drive").setMessage("Versione di anteprima").setPositiveButton("OK",null).show()}
+        line(info)
+        item(info,"Privacy","Dati e autorizzazioni"){operationMessage("Privacy","Drive usa l'account Google per accedere ai file autorizzati. Le copie offline restano nella memoria privata dell'app; le anteprime sono temporanee. Puoi rimuovere le copie, svuotare la cache o revocare l'accesso dalle impostazioni. Non vengono inviati file a un server SamDrive.")}
         body.addView(info)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)
         setContentView(root)
@@ -1660,6 +1825,12 @@ class MainActivity : AppCompatActivity() {
             }
             p.addView(item)
         }
+        p.addView(row().apply{
+            setPadding(dp(14),0,dp(12),0)
+            addView(txt("↓",24f,true,accent).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(dp(42),dp(56)))
+            addView(txt("Disponibili offline",19f),LinearLayout.LayoutParams(0,dp(56),1f))
+            setOnClickListener{d.dismiss();showOffline()}
+        })
         p.addView(menuSeparator(),LinearLayout.LayoutParams(-1,dp(16)))
         val bars=windowManager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
         p.setPadding(dp(16),bars.top+dp(8),dp(16),dp(16))

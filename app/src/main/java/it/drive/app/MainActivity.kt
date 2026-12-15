@@ -144,7 +144,7 @@ class MainActivity : AppCompatActivity() {
                         val expected=sessionPrefs.getString("account_email",null)
                         if(expected!=null && !expected.equals(label,true)){connectionError("Account Google diverso da quello salvato.");return@runOnUiThread}
                         val wasRestoring=restoringSession
-                        accessToken=token;accountLabel=label;connecting=false;restoringSession=false;demo=false
+                        accessToken=token;accountLabel=label;connecting=false;restoringSession=false
                         sessionPrefs.edit().putString("account_email",label).apply()
                         tokenCheckedAt=android.os.SystemClock.elapsedRealtime();retryUnauthorized=false;scheduleRefresh();OfflineStore.schedule(this)
                         val retryFiles=filesRetryPending;filesRetryPending=false
@@ -173,7 +173,7 @@ class MainActivity : AppCompatActivity() {
             listingPrefs.edit().clear().apply();currentListingKey=null;listingCached=false
             OfflineStore.cancel(this);OfflineStore.clear(this,email);java.io.File(cacheDir,"offline-open").deleteRecursively();thumbnailDisk().deleteRecursively()
             selecting=false;selected.clear()
-            query="";demo=false;folders.clear();globalSearch=false;quotaText="Spazio non disponibile";quotaPercent=0
+            query="";folders.clear();globalSearch=false;quotaText="Spazio non disponibile";quotaPercent=0
             thumbnails.evictAll();folderCounts.clear();loadGeneration++;realEntries=emptyList();filesLoaded=false;filesLoading=false;filesError=null;filesRetryPending=false
             if(settingsOpen)settings() else render()
             Toast.makeText(this,"Account scollegato e accesso revocato",Toast.LENGTH_SHORT).show()
@@ -351,7 +351,7 @@ class MainActivity : AppCompatActivity() {
     private fun <T> sharingRequest(title:String,work:(String)->T,success:(T)->Unit){
         val token=accessToken
         val email=accountLabel
-        if(token==null || email==null || demo){operationMessage(title,"Collega un account Google Drive.");return}
+        if(token==null || email==null){operationMessage(title,"Collega un account Google Drive.");return}
         if(operationBusy)return
         operationBusy=true
         val progress=AlertDialog.Builder(this).setTitle(title).setMessage("Operazione in corso…").setCancelable(false).show()
@@ -648,7 +648,7 @@ class MainActivity : AppCompatActivity() {
             for(child in children)copyDriveItem(token,child.getString("id"),newId)
         }else driveJson(token,filePath(id)+"/copy?fields=id","POST",body)
     }
-    private fun unavailable(){Toast.makeText(this,"Funzione in preparazione",Toast.LENGTH_SHORT).show()}
+    private fun unavailable(){Toast.makeText(this,"Operazione non disponibile per questo elemento",Toast.LENGTH_SHORT).show()}
     private class TransferState{
         @Volatile var cancelled=false
         @Volatile var connection:java.net.HttpURLConnection?=null
@@ -964,7 +964,7 @@ class MainActivity : AppCompatActivity() {
     private fun offlineItems():List<OfflineStore.Saved> = offlineAccount()?.let{OfflineStore.list(this,it)} ?: emptyList()
     private fun makeOffline(entries:List<Entry>){
         val email=accountLabel
-        if(email==null || accessToken==null || demo){operationMessage("Offline","Collega un account Google Drive.");return}
+        if(email==null || accessToken==null){operationMessage("Offline","Collega un account Google Drive.");return}
         if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Offline","Seleziona uno o più file o cartelle.");return}
         if(!OfflineStore.allowed(this)){operationMessage("Offline","La rete attuale non è consentita dalle preferenze di sincronizzazione. Modificale in Impostazioni Drive.");return}
         confirmOperation("Disponibilità offline","Salvare "+entries.size+" elementi, incluse le sottocartelle? Le copie si aggiornano dal cloud; puoi importare modifiche locali da Disponibili offline."){
@@ -1331,7 +1331,6 @@ class MainActivity : AppCompatActivity() {
     private var sortMode=0
     private var ascending=true
     private val sortLabels=listOf("Nome","Tipo","Dimensione","Data di modifica")
-    private var demo=false
     private var query=""
     private val tabs=listOf("Home","Speciali","Condivisi","File","Cestino")
     private val icons=listOf("⌂","☆","♧","▱")
@@ -1342,7 +1341,6 @@ class MainActivity : AppCompatActivity() {
     private val card get()=if(dark) 0xff25232d.toInt() else 0xfffdfbff.toInt()
     private val accent get()=if(dark) 0xffbd98f4.toInt() else 0xffa574eb.toInt()
     data class Entry(val name:String,val detail:String,val kind:String,val modified:Long?=null,val id:String?=null,val size:Long?=null,val web:String="",val thumbnail:String="",val mime:String="",val starred:Boolean=false,val resourceKey:String="")
-    private val examples=listOf(Entry("Documenti","12 elementi","folder"),Entry("Foto","428 elementi","folder"),Entry("Progetti","5 elementi","folder"),Entry("Backup","2 elementi","folder"),Entry("Manuale Drive.pdf","2,8 MB","pdf"),Entry("Note riunione.docx","1,1 MB","doc"),Entry("Budget.xlsx","582 KB","sheet"))
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun col()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
     private fun row()=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
@@ -1352,8 +1350,8 @@ class MainActivity : AppCompatActivity() {
     private fun section(body:LinearLayout,s:String){body.addView(txt(s,20f,true).apply{setPadding(0,dp(22),0,dp(12))})}
     private fun panel()=col().apply{background=shape(card,24);setPadding(dp(16),dp(12),dp(16),dp(12))}
     private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Drive").setMessage("Funzione non disponibile per questo elemento.").setPositiveButton("OK",null).show()}
-    override fun onCreate(state:Bundle?){super.onCreate(state);Thread{val cutoff=System.currentTimeMillis()-24*60*60*1000L;cacheDir.listFiles()?.filter{it.name.startsWith("samdrive-preview-") || it.name.startsWith("samdrive-download-") || it.name.startsWith("offline-stage-")}?.filter{it.lastModified()<cutoff}?.forEach{it.delete()};java.io.File(cacheDir,"offline-open").listFiles()?.filter{it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}}.start();tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;demo=state?.getBoolean("demo")?:false;editOfflineId=state?.getString("offline_edit_id");editOfflineEmail=state?.getString("offline_edit_email");editOfflineBase=state?.getString("offline_edit_base");editNativeReplace=state?.getBoolean("offline_edit_native")?:false;prepareListing();restoreSession();render()}
-    override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putBoolean("demo",demo);out.putString("offline_edit_id",editOfflineId);out.putString("offline_edit_email",editOfflineEmail);out.putString("offline_edit_base",editOfflineBase);out.putBoolean("offline_edit_native",editNativeReplace);super.onSaveInstanceState(out)}
+    override fun onCreate(state:Bundle?){super.onCreate(state);Thread{val cutoff=System.currentTimeMillis()-24*60*60*1000L;cacheDir.listFiles()?.filter{it.name.startsWith("samdrive-preview-") || it.name.startsWith("samdrive-download-") || it.name.startsWith("offline-stage-")}?.filter{it.lastModified()<cutoff}?.forEach{it.delete()};java.io.File(cacheDir,"offline-open").listFiles()?.filter{it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}}.start();tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;editOfflineId=state?.getString("offline_edit_id");editOfflineEmail=state?.getString("offline_edit_email");editOfflineBase=state?.getString("offline_edit_base");editNativeReplace=state?.getBoolean("offline_edit_native")?:false;prepareListing();restoreSession();render()}
+    override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putString("offline_edit_id",editOfflineId);out.putString("offline_edit_email",editOfflineEmail);out.putString("offline_edit_base",editOfflineBase);out.putBoolean("offline_edit_native",editNativeReplace);super.onSaveInstanceState(out)}
     private fun switch(i:Int){selecting=false;selected.clear();tab=i;folders.clear();query="";globalSearch=false;loadRootFiles();render()}
     private fun fallbackIcon(e:Entry)=txt(when(e.kind){"folder"->"▰";"pdf"->"PDF";"sheet"->"▦";"video"->"▶";"audio"->"♪";"text"->"TXT";else->"▤"},if(e.kind=="pdf" || e.kind=="text")12f else 25f,true,Color.WHITE).apply{gravity=Gravity.CENTER;background=shape(when(e.kind){"folder"->0xffe6ac25.toInt();"pdf"->0xffe63243.toInt();"sheet"->0xff24985a.toInt();"video"->0xff7954b6.toInt();"audio"->0xffb45382.toInt();"text"->0xff6a7584.toInt();else->0xff3567ee.toInt()},9);layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
     private val thumbnails=object:android.util.LruCache<String,android.graphics.Bitmap>(16*1024*1024){override fun sizeOf(key:String,value:android.graphics.Bitmap)=value.byteCount}
@@ -1789,7 +1787,7 @@ class MainActivity : AppCompatActivity() {
         val t=col().apply{setPadding(dp(12),0,0,0);addView(txt(e.name,15f,true));addView(txt(e.detail,13f,false,muted))}
         r.addView(t,if(compact)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f));if(selecting)r.addView(selectionMark(e));r.setOnClickListener{tapEntry(e)};r.setOnLongClickListener{toggleSelection(e);true};return r
     }
-    private fun empty(body:LinearLayout){val p=panel();p.addView(txt(accountLabel?:sessionPrefs.getString("account_email",null)?.let{if(connecting)"Connessione in corso…" else "$it · Da ricollegare"}?:"Nessun account collegato",19f,true));p.addView(txt(if(accountLabel==null)"Accedi a Google Drive per visualizzare i tuoi file." else "Account collegato. Visualizzazione file in preparazione.",14f,false,muted));p.addView(button(if(accountLabel==null)"Collega account Google" else "Gestisci account Google"){accountAction()});p.addView(button("Visualizza anteprima dimostrativa"){demo=true;render()});body.addView(p)}
+    private fun empty(body:LinearLayout){val p=panel();p.addView(txt(accountLabel?:sessionPrefs.getString("account_email",null)?.let{if(connecting)"Connessione in corso…" else "$it · Da ricollegare"}?:"Nessun account collegato",19f,true));p.addView(txt(if(accountLabel==null)"Accedi a Google Drive per visualizzare i tuoi file." else "Account collegato.",14f,false,muted));p.addView(button(if(accountLabel==null)"Collega account Google" else "Gestisci account Google"){accountAction()});body.addView(p)}
     private class EntryHolder(val frame:LinearLayout):RecyclerView.ViewHolder(frame)
     private fun files(body:LinearLayout,items:List<Entry>){
         val filtered=if(globalSearch)items else items.filter{it.name.contains(query,true)}
@@ -1974,14 +1972,14 @@ class MainActivity : AppCompatActivity() {
         header.addView(navIcon(R.drawable.ic_nav_settings,muted).apply{contentDescription="Impostazioni";setOnClickListener{d.dismiss();settings()}},LinearLayout.LayoutParams(dp(48),dp(48)))
         p.addView(header)
         p.addView(menuSeparator(),LinearLayout.LayoutParams(-1,dp(16)))
-        val entries=listOf("⌂" to "Home","☆" to "Speciali","♧" to "Condivisi","▱" to "I miei file","♲" to "Cestino","" to if(demo)"Esci dall’anteprima" else "Anteprima dimostrativa")
+        val entries=listOf("⌂" to "Home","☆" to "Speciali","♧" to "Condivisi","▱" to "I miei file","♲" to "Cestino")
         entries.forEachIndexed{i,(symbol,label)->
             val item=row().apply{
                 setPadding(dp(14),0,dp(12),0)
                 if(i==tab)background=shape(if(dark)0xcc505050.toInt() else 0xccd5d5d5.toInt(),12)
-                addView(navIcon(listOf(R.drawable.ic_nav_home,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_folder,R.drawable.ic_nav_trash,R.drawable.ic_nav_preview)[i],ink),LinearLayout.LayoutParams(dp(42),dp(56)))
+                addView(navIcon(listOf(R.drawable.ic_nav_home,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_folder,R.drawable.ic_nav_trash)[i],ink),LinearLayout.LayoutParams(dp(42),dp(56)))
                 addView(txt(label,19f,i==tab,ink),LinearLayout.LayoutParams(0,dp(56),1f))
-                setOnClickListener{d.dismiss();when(i){0,1,2,3,4->switch(i);5->{demo=!demo;render()};else->notice()}}
+                setOnClickListener{d.dismiss();when(i){0,1,2,3,4->switch(i);else->notice()}}
             }
             p.addView(item)
         }
@@ -2053,7 +2051,7 @@ class MainActivity : AppCompatActivity() {
                 pullX=event.x;pullY=event.y
                 val view=refreshScroll
                 val bounds=android.graphics.Rect()
-                pullEligible=!settingsOpen && !selecting && !demo && !operationBusy && !filesLoading && accessToken!=null &&
+                pullEligible=!settingsOpen && !selecting && !operationBusy && !filesLoading && accessToken!=null &&
                     view!=null && view.scrollY==0 && view.getGlobalVisibleRect(bounds) &&
                     bounds.contains(event.rawX.toInt(),event.rawY.toInt()) &&
                     event.rawY<bounds.bottom-dp(130)
@@ -2075,7 +2073,7 @@ class MainActivity : AppCompatActivity() {
         return super.dispatchTouchEvent(event)
     }
     private fun refreshFromGesture(){
-        if(accessToken==null || demo || filesLoading || selecting || operationBusy || settingsOpen)return
+        if(accessToken==null || filesLoading || selecting || operationBusy || settingsOpen)return
         Toast.makeText(this,"Aggiornamento…",Toast.LENGTH_SHORT).show()
         loadRootFiles();render()
     }
@@ -2103,13 +2101,12 @@ class MainActivity : AppCompatActivity() {
             val extra=(scroll.height+minimumScroll-naturalHeight).coerceAtLeast(dp(148))
             if(spacer.layoutParams.height!=extra)spacer.layoutParams=LinearLayout.LayoutParams(-1,extra)
         }
-        if(tab==0)visibleEntries=if(demo)emptyList() else realEntries
-        if(demo)body.addView(txt("ANTEPRIMA · DATI DIMOSTRATIVI",12f,true,accent))
+        if(tab==0)visibleEntries=realEntries
         if(tab==0){
             section(body,"Recenti")
-            if(demo){val h=HorizontalScrollView(this);val r=row();listOf(Entry("Tramonto.jpg","Oggi, 09:41","doc"),Entry("Relazione.pdf","Ieri, 17:20","pdf"),Entry("Progetto.docx","Ieri, 16:03","doc")).forEach{e->r.addView(entry(e,true).apply{background=shape(card,20)},LinearLayout.LayoutParams(dp(150),-2).apply{setMargins(0,0,dp(8),0)})};h.addView(r);body.addView(h)}else if(accountLabel!=null || offlineAccount()!=null){if(realEntries.isEmpty())realFiles(body)else{listingStatus(body);val h=HorizontalScrollView(this);val r=row();realEntries.forEach{e->r.addView(entry(e,true).apply{background=shape(card,20)},LinearLayout.LayoutParams(dp(150),-2).apply{setMargins(0,0,dp(8),0)})};h.addView(r);body.addView(h)}}else empty(body)
+            if(accountLabel!=null || offlineAccount()!=null){if(realEntries.isEmpty())realFiles(body)else{listingStatus(body);val h=HorizontalScrollView(this);val r=row();realEntries.forEach{e->r.addView(entry(e,true).apply{background=shape(card,20)},LinearLayout.LayoutParams(dp(150),-2).apply{setMargins(0,0,dp(8),0)})};h.addView(r);body.addView(h)}}else empty(body)
             section(body,"Accesso rapido");val quick=row();listOf("I miei file","Speciali","Condivisi","Cestino").forEachIndexed{i,s->quick.addView(col().apply{gravity=Gravity.CENTER;background=shape(card,18);setPadding(0,dp(8),0,dp(12));addView(navIcon(listOf(R.drawable.ic_nav_folder,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_trash)[i],ink),LinearLayout.LayoutParams(dp(42),dp(42)));addView(txt(s,13f,true).apply{gravity=Gravity.CENTER});setOnClickListener{when(i){0->switch(3);1->switch(1);2->switch(2);else->switch(4)}}},LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(3),0,dp(3),0)})};body.addView(quick)
-            section(body,"Archiviazione");val p=panel();p.addView(txt(if(demo)"12,4 GB di 100 GB utilizzati" else quotaText,15f,true));p.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=if(demo)12 else quotaPercent;progressTintList=android.content.res.ColorStateList.valueOf(accent)});body.addView(p)
+            section(body,"Archiviazione");val p=panel();p.addView(txt(quotaText,15f,true));p.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=quotaPercent;progressTintList=android.content.res.ColorStateList.valueOf(accent)});body.addView(p)
         }else{
             val controls=row()
             controls.addView(txt(sortLabels[sortMode]+(if(ascending)" ↑" else " ↓"),14f,false,muted).apply{
@@ -2122,8 +2119,8 @@ class MainActivity : AppCompatActivity() {
             controls.addView(navIcon(if(grid)R.drawable.ic_view_list else R.drawable.ic_view_grid,ink).apply{setPadding(dp(15),dp(15),dp(15),dp(15));contentDescription=if(grid)"Visualizza elenco" else "Visualizza griglia";setOnClickListener{grid=!grid;render()}},LinearLayout.LayoutParams(dp(48),dp(48)))
             if(tab==3)body.addView(breadcrumb(),LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(4)})
             body.addView(controls)
-            if(tab==4 && !demo && !selecting && realEntries.isNotEmpty())body.addView(button("Svuota cestino"){emptyTrash()})
-            if(!demo){if(accountLabel!=null || offlineAccount()!=null)realFiles(body)else empty(body)}else files(body,when(tab){1->listOf(Entry("Vacanze","24 elementi","folder"),Entry("Itinerario.pdf","1,4 MB","pdf"),Entry("Presentazione","3,8 MB","doc"),Entry("Milano.jpg","3,2 MB","doc"));2->listOf(Entry("Progetto condiviso","Condiviso con me","folder"));else->examples})
+            if(tab==4 && !selecting && realEntries.isNotEmpty())body.addView(button("Svuota cestino"){emptyTrash()})
+            if(accountLabel!=null || offlineAccount()!=null)realFiles(body)else empty(body)
         }
         val fab=navIcon(R.drawable.ic_upload,accent).apply{
             background=shape(if(dark)0xff383838.toInt() else 0xffdddddd.toInt(),22)

@@ -33,3 +33,18 @@ configurations.implementation {
     exclude(group = "androidx.fragment", module = "fragment-ktx")
     exclude(group = "com.google.android.material", module = "material")
 }
+
+
+// Resolve exact versions, including transitives, for the security inventory.
+tasks.register("securityDependencyInventory") {
+    doLast {
+        val configuration = configurations.getByName("debugRuntimeClasspath")
+        val components = configuration.incoming.resolutionResult.allComponents
+        components.mapNotNull { it.id as? org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+            .map { it.group + ":" + it.module + ":" + it.version }
+            .distinct().sorted().forEach { println("SAMDRIVE_DEP=" + it) }
+        val unresolved = configuration.incoming.resolutionResult.allDependencies
+            .filterIsInstance<org.gradle.api.artifacts.result.UnresolvedDependencyResult>()
+        check(unresolved.isEmpty()) { "Unresolved dependencies: security inventory incomplete" }
+    }
+}

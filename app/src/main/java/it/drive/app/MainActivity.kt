@@ -207,7 +207,7 @@ class MainActivity : AppCompatActivity() {
     private var visibleEntries:List<Entry> = emptyList()
     private fun cancelSelection(){selecting=false;selected.clear();render()}
     private fun toggleSelection(e:Entry){selecting=true;if(!selected.add(e))selected.remove(e);render()}
-    private fun tapEntry(e:Entry){if(selecting)toggleSelection(e) else openEntry(e)}
+    private fun tapEntry(e:Entry){if(selecting || tab==4)toggleSelection(e) else openEntry(e)}
     private fun selectionMark(e:Entry)=txt(if(e in selected)"✓" else "○",24f,true,if(e in selected)accent else muted).apply{gravity=Gravity.CENTER;contentDescription=if(e in selected)"Selezionato" else "Non selezionato"}
     private fun actionIcon(index:Int):View=object:View(this){
         private val pen=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
@@ -230,7 +230,7 @@ class MainActivity : AppCompatActivity() {
     private fun selectionBar():View=row().apply{
         background=shape(if(dark)0xf0333333.toInt() else 0xf0e6e6e6.toInt(),32)
         gravity=Gravity.CENTER;setPadding(dp(8),0,dp(8),0)
-        listOf("Sposta","Copia","Elimina","Altro").forEachIndexed{i,label->
+        (if(tab==4)listOf("Ripristina","Scarica","Elimina","Altro") else listOf("Sposta","Copia","Elimina","Altro")).forEachIndexed{i,label->
             addView(col().apply{
                 gravity=Gravity.CENTER
                 addView(actionIcon(i),LinearLayout.LayoutParams(dp(24),dp(24)).apply{gravity=Gravity.CENTER_HORIZONTAL})
@@ -243,9 +243,192 @@ class MainActivity : AppCompatActivity() {
     }
     private fun selectionAction(i:Int){
         val entries=selected.toList()
-        if(i==3)sheet("Altro",listOf("Condividi","Rinomina","Aggiungi a Speciali","Gestisci accesso","Rendi disponibile offline","Scarica")){choice->
-            if(choice==5)startDownload(entries) else unavailable()
-        }else unavailable()
+        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Drive","Seleziona file di un account collegato.");return}
+        if(tab==4){
+            when(i){
+                0->confirmOperation("Ripristina","Ripristinare "+entries.size+" elementi dal cestino?"){setTrashed(entries,false)}
+                1->operationMessage("Cestino","Ripristina i file prima di scaricarli.")
+                2->confirmOperation("Elimina definitivamente","Eliminare definitivamente "+entries.size+" elementi? L'operazione non può essere annullata."){deleteEntries(entries)}
+                else->sheet("Altro",listOf("Ripristina","Elimina definitivamente")){choice->selectionAction(if(choice==0)0 else 2)}
+            }
+            return
+        }
+        when(i){
+            0->chooseDestination(entries,false)
+            1->chooseDestination(entries,true)
+            2->confirmOperation("Sposta nel cestino","Spostare "+entries.size+" elementi nel cestino?"){setTrashed(entries,true)}
+            else->sheet("Altro",listOf("Condividi","Rinomina",if(entries.all{it.starred})"Rimuovi da Speciali" else "Aggiungi a Speciali","Gestisci accesso","Rendi disponibile offline","Scarica")){choice->
+                when(choice){
+                    1->renameEntry(entries)
+                    2->setStarred(entries,!entries.all{it.starred})
+                    5->startDownload(entries)
+                    else->unavailable()
+                }
+            }
+        }
+    }
+    private fun confirmOperation(title:String,message:String,action:()->Unit){
+        AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Annulla",null).setPositiveButton("Conferma"){_,_->action()}.show()
+    }
+    private fun filePath(id:String)="files/"+android.net.Uri.encode(id)
+    private fun queryLiteral(s:String)=s.replace("\\","\\\\").replace("'","\\'")
+    private fun driveJson(token:String,path:String,method:String="GET",body:org.json.JSONObject?=null):org.json.JSONObject{
+        val conn=driveConnection(token,path,method)
+        try{
+            if(body!=null){
+                conn.doOutput=true;conn.setRequestProperty("Content-Type","application/json; charset=UTF-8")
+                conn.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
+            }
+            checkDriveResponse(conn)
+            if(conn.responseCode==204)return org.json.JSONObject()
+            val result=conn.inputStream.bufferedReader().use{it.readText()}
+            return if(result.isBlank())org.json.JSONObject() else org.json.JSONObject(result)
+        }finally{conn.disconnect()}
+    }
+    private fun findDriveFiles(token:String,filter:String,fields:String):List<org.json.JSONObject>{
+        val result=mutableListOf<org.json.JSONObject>()
+        var page:String?=null
+        do{
+            val uri=android.net.Uri.parse("https://www.googleapis.com/drive/v3/files").buildUpon()
+                .appendQueryParameter("q",filter).appendQueryParameter("fields","nextPageToken,files($fields)")
+                .appendQueryParameter("pageSize","1000").apply{page?.let{appendQueryParameter("pageToken",it)}}.build()
+            val json=driveJson(token,"files?"+uri.encodedQuery)
+            val items=json.getJSONArray("files")
+            for(i in 0 until items.length())result.add(items.getJSONObject(i))
+            page=json.optString("nextPageToken").takeIf{it.isNotBlank()}
+        }while(page!=null)
+        return result
+    }
+    private fun uniqueDriveName(token:String,parent:String,name:String,exclude:String?=null,folder:Boolean=false):String{
+        val names=findDriveFiles(token,"'"+queryLiteral(parent)+"' in parents and trashed = false","id,name")
+            .filter{it.optString("id")!=exclude}.map{it.optString("name")}.toHashSet()
+        if(name !in names)return name
+        val dot=if(folder)-1 else (name.lastIndexOf('.').takeIf{it>0} ?: -1)
+        val base=if(dot>0)name.substring(0,dot) else name
+        val ext=if(dot>0)name.substring(dot) else ""
+        var n=1
+        while("$base ($n)$ext" in names)n++
+        return "$base ($n)$ext"
+    }
+    private fun mutateEntries(title:String,entries:List<Entry>,work:(String,Entry)->Unit){
+        runDriveOperation(title){token->
+            var done=0
+            try{for(entry in entries){work(token,entry);done++}}
+            catch(e:Exception){throw java.io.IOException("$done di "+entries.size+" elementi elaborati. "+(e.message?:"Errore"),e)}
+            "$done elementi elaborati"
+        }
+    }
+    private fun setTrashed(entries:List<Entry>,trashed:Boolean)=mutateEntries(if(trashed)"Cestino" else "Ripristino",entries){token,e->
+        driveJson(token,filePath(e.id!!),"PATCH",org.json.JSONObject().put("trashed",trashed))
+    }
+    private fun deleteEntries(entries:List<Entry>)=mutateEntries("Eliminazione definitiva",entries){token,e->
+        driveJson(token,filePath(e.id!!),"DELETE")
+    }
+    private fun emptyTrash(){
+        confirmOperation("Svuota cestino","Eliminare definitivamente tutti i file di tua proprietà nel cestino Google Drive? L'operazione è irreversibile."){
+            runDriveOperation("Svuota cestino"){token->driveJson(token,"files/trash","DELETE");"Cestino svuotato"}
+        }
+    }
+    private fun setStarred(entries:List<Entry>,starred:Boolean)=mutateEntries("Speciali",entries){token,e->
+        driveJson(token,filePath(e.id!!),"PATCH",org.json.JSONObject().put("starred",starred))
+    }
+    private fun renameEntry(entries:List<Entry>){
+        val e=entries.singleOrNull()
+        if(e==null){operationMessage("Rinomina","Seleziona un solo elemento.");return}
+        val input=AppCompatEditText(this).apply{setText(e.name);isSingleLine=true;selectAll()}
+        val box=col().apply{setPadding(dp(24),0,dp(24),0);addView(input)}
+        val dialog=AlertDialog.Builder(this).setTitle("Rinomina").setView(box).setNegativeButton("Annulla",null).setPositiveButton("Salva",null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val name=input.text.toString().trim()
+            if(name.isBlank()){input.error="Inserisci un nome";return@setOnClickListener}
+            dialog.dismiss()
+            if(name!=e.name)runDriveOperation("Rinomina"){token->
+                val id=e.id!!
+                val info=driveJson(token,filePath(id)+"?fields=parents")
+                val parent=info.optJSONArray("parents")?.optString(0)?.takeIf{it.isNotBlank()}
+                val chosen=if(parent!=null)uniqueDriveName(token,parent,name,id,e.kind=="folder") else name
+                driveJson(token,filePath(id),"PATCH",org.json.JSONObject().put("name",chosen))
+                "Rinominato: $chosen"
+            }
+        }
+    }
+    private fun chooseDestination(entries:List<Entry>,copy:Boolean){
+        val email=accountLabel
+        if(email==null || accessToken==null){operationMessage("Drive","Collega un account Google.");return}
+        val chain=mutableListOf("root" to "I miei file")
+        val box=col().apply{setPadding(dp(16),dp(8),dp(16),dp(8))}
+        val heading=txt("I miei file",15f,true)
+        val rows=col()
+        val scroll=ScrollView(this).apply{addView(rows)}
+        box.addView(heading);box.addView(scroll,LinearLayout.LayoutParams(-1,dp(320)))
+        val dialog=AlertDialog.Builder(this).setTitle(if(copy)"Copia in" else "Sposta in").setView(box).setNegativeButton("Annulla",null).setPositiveButton("Scegli questa cartella",null).show()
+        var generation=0
+        val choose=dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        fun load(){
+            val token=accessToken ?: return
+            val parent=chain.last().first
+            val gen=++generation
+            heading.text=chain.joinToString(" › "){it.second}
+            rows.removeAllViews();rows.addView(txt("Caricamento…",14f,false,muted));choose.isEnabled=false
+            Thread{
+                val result=runCatching{findDriveFiles(token,"'"+queryLiteral(parent)+"' in parents and trashed = false and mimeType = 'application/vnd.google-apps.folder'","id,name").sortedBy{it.optString("name").lowercase()}}
+                runOnUiThread{
+                    if(dialog.isShowing && gen==generation && accountLabel==email){
+                        rows.removeAllViews()
+                        if(chain.size>1)rows.addView(button("‹ Cartella superiore"){chain.removeAt(chain.lastIndex);load()})
+                        result.onSuccess{items->
+                            choose.isEnabled=true
+                            for(item in items){
+                                val id=item.getString("id");val name=item.getString("name")
+                                if(entries.none{it.id==id})rows.addView(button("📁  $name"){chain.add(id to name);load()}.apply{gravity=Gravity.START})
+                            }
+                            if(items.isEmpty())rows.addView(txt("Nessuna sottocartella",14f,false,muted))
+                        }.onFailure{rows.addView(txt(it.message?:"Errore",14f,false,muted));rows.addView(button("Riprova"){load()})}
+                    }
+                }
+            }.start()
+        }
+        choose.setOnClickListener{
+            val parent=chain.last().first
+            if(accountLabel!=email){dialog.dismiss();operationMessage("Drive","Account cambiato.");return@setOnClickListener}
+            dialog.dismiss()
+            mutateEntries(if(copy)"Copia" else "Spostamento",entries){token,e->
+                val id=e.id!!
+                if(e.kind=="folder")validateDestination(token,id,parent)
+                if(copy)copyDriveItem(token,id,parent)
+                else{
+                    val info=driveJson(token,filePath(id)+"?fields=parents,name,mimeType")
+                    val parents=info.optJSONArray("parents")
+                    val old=(0 until (parents?.length()?:0)).map{parents!!.getString(it)}
+                    val actualParent=if(parent=="root")driveJson(token,"files/root?fields=id").getString("id") else parent
+                    if(actualParent !in old){
+                        val name=uniqueDriveName(token,parent,info.getString("name"),id,e.kind=="folder")
+                        val params="addParents="+android.net.Uri.encode(actualParent)+(if(old.isEmpty())"" else "&removeParents="+android.net.Uri.encode(old.joinToString(",")))
+                        driveJson(token,filePath(id)+"?"+params,"PATCH",org.json.JSONObject().put("name",name))
+                    }
+                }
+            }
+        }
+        load()
+    }
+    private fun validateDestination(token:String,id:String,parent:String){
+        var current=parent
+        val visited=hashSetOf<String>()
+        while(current!="root" && visited.add(current)){
+            if(current==id)throw java.io.IOException("La destinazione è interna alla cartella selezionata.")
+            current=driveJson(token,filePath(current)+"?fields=parents").optJSONArray("parents")?.optString(0)?.takeIf{it.isNotBlank()} ?: "root"
+        }
+    }
+    private fun copyDriveItem(token:String,id:String,parent:String){
+        val info=driveJson(token,filePath(id)+"?fields=name,mimeType")
+        val folder=info.optString("mimeType")=="application/vnd.google-apps.folder"
+        val name=uniqueDriveName(token,parent,info.getString("name"),folder=folder)
+        val body=org.json.JSONObject().put("name",name).put("parents",org.json.JSONArray().put(parent))
+        if(folder){
+            val children=findDriveFiles(token,"'"+queryLiteral(id)+"' in parents and trashed = false","id")
+            val newId=driveJson(token,"files?fields=id","POST",body.put("mimeType","application/vnd.google-apps.folder")).getString("id")
+            for(child in children)copyDriveItem(token,child.getString("id"),newId)
+        }else driveJson(token,filePath(id)+"/copy?fields=id","POST",body)
     }
     private fun unavailable(){Toast.makeText(this,"Funzione in preparazione",Toast.LENGTH_SHORT).show()}
     private var operationBusy=false
@@ -341,7 +524,8 @@ class MainActivity : AppCompatActivity() {
             if(name.isEmpty()){input.error="Inserisci un nome";return@setOnClickListener}
             dialog.dismiss()
             runDriveOperation("Nuova cartella"){token->
-                val json=org.json.JSONObject().put("name",name).put("mimeType","application/vnd.google-apps.folder").put("parents",org.json.JSONArray().put(parent))
+                val chosen=uniqueDriveName(token,parent,name,folder=true)
+                val json=org.json.JSONObject().put("name",chosen).put("mimeType","application/vnd.google-apps.folder").put("parents",org.json.JSONArray().put(parent))
                 val conn=driveConnection(token,"files?fields=id","POST")
                 try{
                     conn.doOutput=true;conn.setRequestProperty("Content-Type","application/json; charset=UTF-8")
@@ -369,7 +553,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val mime=(contentResolver.getType(uri) ?: "application/octet-stream").takeIf{!it.contains('\r') && !it.contains('\n')} ?: "application/octet-stream"
-        val json=org.json.JSONObject().put("name",name).put("parents",org.json.JSONArray().put(parent))
+        val json=org.json.JSONObject().put("name",uniqueDriveName(token,parent,name)).put("parents",org.json.JSONArray().put(parent))
         val boundary="samdrive_"+java.util.UUID.randomUUID().toString()
         val prefix=("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$json\r\n--$boundary\r\nContent-Type: $mime\r\n\r\n").toByteArray(Charsets.UTF_8)
         val suffix="\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
@@ -420,7 +604,7 @@ class MainActivity : AppCompatActivity() {
                     val uri=android.net.Uri.parse("https://www.googleapis.com/drive/v3/files").buildUpon()
                         .appendQueryParameter("q",filter)
                         .apply{if(currentTab==0)appendQueryParameter("orderBy","viewedByMeTime desc")}
-                        .appendQueryParameter("fields","nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,thumbnailLink)")
+                        .appendQueryParameter("fields","nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,thumbnailLink,starred)")
                         .appendQueryParameter("pageSize","100")
                         .apply{page?.let{appendQueryParameter("pageToken",it)}}.build()
                     val connection=java.net.URL(uri.toString()).openConnection() as java.net.HttpURLConnection
@@ -452,7 +636,7 @@ class MainActivity : AppCompatActivity() {
                             else->"$size B"
                         }
                         val modified=runCatching{java.time.Instant.parse(item.getString("modifiedTime")).toEpochMilli()}.getOrNull()
-                        entries.add(Entry(item.getString("name"),detail,kind,modified,item.getString("id"),size,item.optString("webViewLink"),item.optString("thumbnailLink"),mime))
+                        entries.add(Entry(item.getString("name"),detail,kind,modified,item.getString("id"),size,item.optString("webViewLink"),item.optString("thumbnailLink"),mime,item.optBoolean("starred")))
                     }
                     page=json.optString("nextPageToken").takeIf{it.isNotBlank()}
                 }while(page!=null && currentTab!=0)
@@ -504,7 +688,7 @@ class MainActivity : AppCompatActivity() {
     private val bg get()=if(dark) 0xff141318.toInt() else 0xfff5f2fb.toInt()
     private val card get()=if(dark) 0xff25232d.toInt() else 0xfffdfbff.toInt()
     private val accent get()=if(dark) 0xffbd98f4.toInt() else 0xffa574eb.toInt()
-    data class Entry(val name:String,val detail:String,val kind:String,val modified:Long?=null,val id:String?=null,val size:Long?=null,val web:String="",val thumbnail:String="",val mime:String="")
+    data class Entry(val name:String,val detail:String,val kind:String,val modified:Long?=null,val id:String?=null,val size:Long?=null,val web:String="",val thumbnail:String="",val mime:String="",val starred:Boolean=false)
     private val examples=listOf(Entry("Documenti","12 elementi","folder"),Entry("Foto","428 elementi","folder"),Entry("Progetti","5 elementi","folder"),Entry("Backup","2 elementi","folder"),Entry("Manuale Drive.pdf","2,8 MB","pdf"),Entry("Note riunione.docx","1,1 MB","doc"),Entry("Budget.xlsx","582 KB","sheet"))
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun col()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -835,6 +1019,7 @@ class MainActivity : AppCompatActivity() {
             controls.addView(navIcon(if(grid)R.drawable.ic_view_list else R.drawable.ic_view_grid,ink).apply{setPadding(dp(15),dp(15),dp(15),dp(15));contentDescription=if(grid)"Visualizza elenco" else "Visualizza griglia";setOnClickListener{grid=!grid;render()}},LinearLayout.LayoutParams(dp(48),dp(48)))
             if(tab==3){body.addView(row().apply{background=shape(if(dark)0xff403c59.toInt() else 0xffe5dcfa.toInt(),24);setPadding(dp(12),dp(8),dp(12),dp(8));addView(button("⌂"){switch(3)});addView(txt(if(globalSearch)"Ricerca: $query" else (listOf("I miei file")+folders.map{it.name}).joinToString(" › "),14f,true,accent).apply{maxLines=2},LinearLayout.LayoutParams(0,-2,1f))})}
             body.addView(controls)
+            if(tab==4 && !demo && !selecting && realEntries.isNotEmpty())body.addView(button("Svuota cestino"){emptyTrash()})
             if(!demo){if(accountLabel!=null)realFiles(body)else empty(body)}else files(body,when(tab){1->listOf(Entry("Vacanze","24 elementi","folder"),Entry("Itinerario.pdf","1,4 MB","pdf"),Entry("Presentazione","3,8 MB","doc"),Entry("Milano.jpg","3,2 MB","doc"));2->listOf(Entry("Progetto condiviso","Condiviso con me","folder"));else->examples})
         }
         val fab=navIcon(R.drawable.ic_upload,accent).apply{
@@ -844,7 +1029,7 @@ class MainActivity : AppCompatActivity() {
             contentDescription="Carica file"
             setOnClickListener{sheet("Nuovo",listOf("Cartella","Carica file","Scansiona")){i->when(i){0->createFolder();1->startUpload();else->unavailable()}}}
         }
-        if(!selecting)root.addView(fab,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.BOTTOM or Gravity.RIGHT).apply{rightMargin=dp(20);bottomMargin=dp(92)})
+        if(!selecting && tab!=4)root.addView(fab,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.BOTTOM or Gravity.RIGHT).apply{rightMargin=dp(20);bottomMargin=dp(92)})
         if(selecting){root.addView(selectionBar(),FrameLayout.LayoutParams(-1,dp(64),Gravity.BOTTOM).apply{setMargins(dp(24),0,dp(24),dp(16))})}else run {
             val search=row().apply{
                 gravity=Gravity.CENTER_VERTICAL

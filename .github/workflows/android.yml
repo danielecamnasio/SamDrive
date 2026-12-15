@@ -84,7 +84,18 @@ jobs:
           SAMDRIVE_VERSION_CODE: ${{ github.run_number }}
         run: |
           java -version
-          gradle --no-daemon :app:lintRelease :app:testReleaseUnitTest
+          gradle --no-daemon :app:lintRelease :app:testDebugUnitTest
+          python3 - <<'PY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          reports = list(pathlib.Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+          cases = [case for report in reports for case in ET.parse(report).getroot().iter("testcase")
+                   if case.attrib.get("classname") == "it.drive.app.SyncPolicyTest"]
+          passed = [case for case in cases if all(case.find(tag) is None for tag in ("failure", "error", "skipped"))]
+          if len(passed) < 5 or len(passed) != len(cases):
+              raise SystemExit("Offline regression tests missing, skipped or failed")
+          print(f"SyncPolicy regression tests passed: {len(passed)}")
+          PY
       - name: Show full lint diagnostics on failure
         if: failure()
         run: |
@@ -97,7 +108,8 @@ jobs:
           name: SamDrive-quality-reports
           path: |
             app/build/reports/lint-results-release.*
-            app/build/reports/tests/testReleaseUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
           if-no-files-found: warn
       - name: Verify APK OAuth signing certificate
         run: |

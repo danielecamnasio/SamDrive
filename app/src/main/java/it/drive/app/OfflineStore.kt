@@ -21,8 +21,7 @@ import com.google.android.gms.common.api.Scope
 
 internal object OfflineStore {
     private const val JOB=360
-    private const val GB=1024L*1024*1024
-    private const val RESERVED_BYTES=2L*GB
+    private const val GB=SyncPolicy.GB
     private val storageLock=Any()
     val limitOptions=listOf(1,5,10,20,50,0)
     fun limitGb(c:Context):Int=c.getSharedPreferences("drive_settings",Context.MODE_PRIVATE)
@@ -38,9 +37,9 @@ internal object OfflineStore {
     }
     fun freeBytes(c:Context):Long=c.filesDir.usableSpace.coerceAtLeast(0)
     private fun logicalRemaining(c:Context,email:String,replaced:Long=0):Long=
-        (limitBytes(c)-(usedBytes(c,email)-replaced).coerceAtLeast(0)).coerceAtLeast(0)
+        SyncPolicy.remaining(limitBytes(c),usedBytes(c,email),replaced)
     private fun checkSpace(c:Context,stage:File,next:Long=0){
-        if((stage.parentFile?.usableSpace ?: 0L) < RESERVED_BYTES+next)
+        if(!SyncPolicy.hasSpace(stage.parentFile?.usableSpace ?: 0L,next))
             throw IOException("Spazio insufficiente: SamDrive mantiene almeno 2 GB liberi sul dispositivo.")
     }
     private fun checkQuota(c:Context,email:String,newBytes:Long,replaced:Long=0){
@@ -113,10 +112,11 @@ internal object OfflineStore {
             setRequestProperty("Authorization","Bearer $token")
         }
     }
+    private class DriveHttpError(val code:Int):IOException("Google Drive: HTTP "+code)
     private fun info(token:String,id:String):JSONObject{
         val conn=connection(token,"files/"+Uri.encode(id)+"?fields=id,name,mimeType,modifiedTime,version,trashed,parents,headRevisionId,md5Checksum,appProperties,capabilities(canEdit)&supportsAllDrives=true")
         try{
-            if(conn.responseCode!=200)throw IOException("Google Drive: HTTP "+conn.responseCode)
+            if(conn.responseCode!=200)throw DriveHttpError(conn.responseCode)
             return JSONObject(conn.inputStream.bufferedReader().use{it.readText()}).apply{conn.getHeaderField("ETag")?.let{put("_etag",it)}}
         }finally{conn.disconnect()}
     }
@@ -165,6 +165,11 @@ internal object OfflineStore {
                     }
                 }}
             }finally{conn.disconnect()}
+                guard()
+                val verified=info(token,id)
+                if(!SyncPolicy.unchanged(version,versionOf(verified),verified.optBoolean("trashed")))throw IOException("File modificato durante il download: riprova la sincronizzazione.")
+                val expected=verified.optString("md5Checksum")
+                if(!spec.third && expected.isNotBlank() && !expected.equals(checksum(staging),true))throw IOException("Controllo integrità file non riuscito.")
             }
             synchronized(lock){
                 guard()
@@ -236,10 +241,11 @@ internal object OfflineStore {
         stageEditInternal(c,email,id,base,uri,nativeReplace)
     }
     private fun stageEditInternal(c:Context,email:String,id:String,base:String,uri:Uri,nativeReplace:Boolean){
-        if(uri.scheme!="content")throw IOException("Origine del file non consentita.")
+        if(uri.scheme!="content" || uri.authority=="it.drive.app.offlinefiles")throw IOException("Origine del file non consentita.")
         if(account(c)!=email)throw IOException("Account cambiato.")
         val item=get(c,email,id) ?: throw IOException("Copia offline non disponibile.")
         if(item.folder)throw IOException("Seleziona un file.")
+        if(!safeMediaMime(item.mime))throw IOException("Formato file non valido.")
         val mime=c.contentResolver.getType(uri) ?: item.mime
         if(mime!=item.mime && mime!="application/octet-stream")throw IOException("Scegli un file dello stesso formato della copia offline.")
         val stage=File.createTempFile("offline-stage-",".tmp",c.cacheDir)
@@ -263,8 +269,10 @@ internal object OfflineStore {
             }
         }finally{stage.delete()}
     }
+    private val activeEdits=hashSetOf<String>()
     fun discardEdit(c:Context,email:String,id:String){
         synchronized(lock){
+            if(key(email+"\n"+id) in activeEdits)throw IOException("Sincronizzazione in corso: riprova al termine.")
             val d=dir(c,email,id);val p=readPending(d) ?: return
             if(p.target.isNotBlank())throw IOException("Invio già iniziato. Riprova la sincronizzazione per confermare il risultato.")
             pendingMeta(d).delete();p.file.delete()
@@ -293,13 +301,8 @@ internal object OfflineStore {
             return true
         }finally{conn.disconnect()}
     }
-    private fun nativeExportMime(mime:String):String?=when(mime){
-        "application/vnd.google-apps.document"->"application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        "application/vnd.google-apps.spreadsheet"->"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        "application/vnd.google-apps.presentation"->"application/vnd.openxmlformats-officedocument.presentationml.presentation"
-        else->null
-    }
-    private fun safeMediaMime(mime:String):Boolean=Regex("^[A-Za-z0-9!#    private fun updateOriginal(token:String,p:Pending,remote:JSONObject,guard:()->Unit):Boolean{^_.+-]+/[A-Za-z0-9!#    private fun updateOriginal(token:String,p:Pending,remote:JSONObject,guard:()->Unit):Boolean{^_.+-]+$").matches(mime)
+    private fun nativeExportMime(mime:String)=SyncPolicy.nativeExportMime(mime)
+    private fun safeMediaMime(mime:String)=SyncPolicy.validMime(mime)
     private fun backupNative(token:String,p:Pending,remote:JSONObject):Boolean{
         val q="trashed = false and appProperties has { key='samdriveNativeBackup' and value='"+p.operation+"' }"
         val search=connection(token,"files?q="+Uri.encode(q)+"&fields=files(id,mimeType),nextPageToken&pageSize=10")
@@ -325,10 +328,7 @@ internal object OfflineStore {
     private fun updateOriginal(token:String,p:Pending,remote:JSONObject,guard:()->Unit):Boolean{
         val mime=remote.optString("mimeType")
         val native=mime.startsWith("application/vnd.google-apps.")
-        if(!safeMediaMime(p.mime) || remote.optBoolean("trashed") ||
-            (if(native)!p.nativeReplace || nativeExportMime(mime)!=p.mime else mime!=p.mime) ||
-            remote.optJSONObject("capabilities")?.optBoolean("canEdit")!=true || p.base.isBlank() ||
-            versionOf(remote)!=p.base)return false
+        if(!SyncPolicy.mayReplace(p.base,versionOf(remote),remote.optBoolean("trashed"),remote.optJSONObject("capabilities")?.optBoolean("canEdit")==true,mime,p.mime,p.nativeReplace))return false
         val head=remote.optString("headRevisionId")
         guard()
         if(native){
@@ -378,8 +378,8 @@ internal object OfflineStore {
         val d=dir(c,email,initial.id)
         var p=synchronized(lock){readPending(d)} ?: return@synchronized false
         if(p.operation!=initial.operation)return@synchronized false
-        val remote=runCatching{info(token,p.id)}.getOrNull()
-        val conflict=remote==null || remote.optBoolean("trashed") || versionOf(remote)!=p.base
+        val remote=try{info(token,p.id)}catch(e:DriveHttpError){if(e.code==404)null else throw e}
+        val conflict=remote==null || !SyncPolicy.unchanged(p.base,versionOf(remote),remote.optBoolean("trashed"))
         if(p.target.isBlank() && remote!=null){
             // A previous upload may have succeeded before the connection dropped.
             if(remote.optJSONObject("appProperties")?.optString("samdriveOfflineEdit")==p.operation &&
@@ -437,7 +437,10 @@ internal object OfflineStore {
         var updated=0;var failed=0
         for(edit in pending(c,email)){
             if(cancelled() || !allowed(c) || account(c)!=email)break
-            runCatching{pushEdit(c,email,token,edit,cancelled)}.onSuccess{if(it)updated++}.onFailure{failed++}
+            val activeKey=key(email+"\n"+edit.id)
+            if(!synchronized(lock){activeEdits.add(activeKey)})continue
+            try{runCatching{pushEdit(c,email,token,edit,cancelled)}.onSuccess{if(it)updated++}.onFailure{failed++}}
+            finally{synchronized(lock){activeEdits.remove(activeKey)}}
         }
         val visited=hashSetOf<String>()
         val snapshot=list(c,email)

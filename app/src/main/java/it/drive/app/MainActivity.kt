@@ -21,7 +21,7 @@ import android.view.WindowInsets
 import android.widget.*
 
 class MainActivity : AppCompatActivity() {
-    private var accessToken:String?=null
+    @Volatile private var accessToken:String?=null
     private var accountLabel:String?=null
     private var connecting=false
     private var restoringSession=false
@@ -35,6 +35,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun refreshSessionIfNeeded(){
         if(connecting || isFinishing || isDestroyed)return
+        if(operationBusy){scheduleRefresh(15000L);return}
         val email=sessionPrefs.getString("account_email",null) ?: return
         if(accessToken!=null && android.os.SystemClock.elapsedRealtime()-tokenCheckedAt<45*60*1000L){
             scheduleRefresh((45*60*1000L-(android.os.SystemClock.elapsedRealtime()-tokenCheckedAt)).coerceAtLeast(1000L))
@@ -156,7 +157,7 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
     private fun disconnectGoogle(){
-        if(connecting)return
+        if(connecting || operationBusy){operationMessage("Disconnessione","Attendi il completamento dell’operazione in corso.");return}
         val email=sessionPrefs.getString("account_email",null) ?: accountLabel ?: return
         if(OfflineStore.pending(this,email).isNotEmpty()){operationMessage("Disconnessione","Sincronizza o annulla le modifiche offline in attesa prima di scollegare l’account.");return}
         connecting=true
@@ -279,7 +280,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun driveLink(e:Entry):String{
-        if(e.web.isNotBlank())return e.web
+        if(e.web.isNotBlank()){
+            val uri=android.net.Uri.parse(e.web)
+            if(uri.scheme=="https" && uri.host in listOf("drive.google.com","docs.google.com","sheets.google.com","slides.google.com"))return e.web
+        }
         val builder=if(e.kind=="folder")android.net.Uri.parse("https://drive.google.com/drive/folders/"+android.net.Uri.encode(e.id.orEmpty())).buildUpon()
             else android.net.Uri.parse("https://drive.google.com/open").buildUpon().appendQueryParameter("id",e.id.orEmpty())
         if(e.resourceKey.isNotBlank())builder.appendQueryParameter("resourcekey",e.resourceKey)
@@ -678,7 +682,7 @@ class MainActivity : AppCompatActivity() {
         checkTransfer()
         transferProgress(name+" · "+formatSize(count),100,true)
     }
-    private var operationBusy=false
+    @Volatile private var operationBusy=false
     private var uploadParent:String?=null
     private var uploadAccount:String?=null
     private var downloadEntry:Entry?=null
@@ -734,6 +738,7 @@ class MainActivity : AppCompatActivity() {
         val code=conn.responseCode
         if(code !in 200..299)throw java.io.IOException(when(code){
             401->"Sessione Google scaduta. Riprova dopo aver ricollegato l'account."
+            400->"Richiesta non valida per questo file o formato."
             403->"Google Drive ha negato l'operazione. Verifica spazio e autorizzazioni."
             404->"File o cartella non disponibile."
             409->"Conflitto: aggiorna l’elenco e riprova."
@@ -1333,7 +1338,7 @@ class MainActivity : AppCompatActivity() {
     private fun button(s:String,run:()->Unit)=txt(s,16f,true,accent).apply{gravity=Gravity.CENTER;setPadding(dp(14),dp(12),dp(14),dp(12));isFocusable=true;setOnClickListener{run()}}
     private fun section(body:LinearLayout,s:String){body.addView(txt(s,20f,true).apply{setPadding(0,dp(22),0,dp(12))})}
     private fun panel()=col().apply{background=shape(card,24);setPadding(dp(16),dp(12),dp(16),dp(12))}
-    private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Drive").setMessage("La connessione Google Drive non è ancora implementata.").setPositiveButton("OK",null).show()}
+    private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Drive").setMessage("Funzione non disponibile per questo elemento.").setPositiveButton("OK",null).show()}
     override fun onCreate(state:Bundle?){super.onCreate(state);Thread{val cutoff=System.currentTimeMillis()-24*60*60*1000L;cacheDir.listFiles()?.filter{it.name.startsWith("samdrive-preview-") || it.name.startsWith("samdrive-download-") || it.name.startsWith("offline-stage-")}?.filter{it.lastModified()<cutoff}?.forEach{it.delete()};java.io.File(cacheDir,"offline-open").listFiles()?.filter{it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}}.start();tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;demo=state?.getBoolean("demo")?:false;prepareListing();restoreSession();render()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putBoolean("demo",demo);super.onSaveInstanceState(out)}
     private fun switch(i:Int){selecting=false;selected.clear();tab=i;folders.clear();query="";globalSearch=false;loadRootFiles();render()}
@@ -1366,11 +1371,12 @@ class MainActivity : AppCompatActivity() {
     private fun imageBitmap(url:String,token:String,max:Int):android.graphics.Bitmap? {
         val parsed=java.net.URL(url)
         val host=parsed.host.lowercase()
-        if(parsed.protocol!="https" || !(host=="www.googleapis.com" || host.endsWith(".googleusercontent.com")))return null
+        if(parsed.protocol!="https" || parsed.userInfo!=null || (parsed.port!=-1 && parsed.port!=443) || !(host=="www.googleapis.com" || host.endsWith(".googleusercontent.com")))return null
         val c=parsed.openConnection() as java.net.HttpURLConnection
         try{
             c.instanceFollowRedirects=false
-            c.connectTimeout=15000;c.readTimeout=20000;c.setRequestProperty("Authorization","Bearer "+token)
+            c.connectTimeout=15000;c.readTimeout=20000
+            if(host=="www.googleapis.com")c.setRequestProperty("Authorization","Bearer "+token)
             if(c.responseCode!=200)return null
             val bytes=c.inputStream.use{input->val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(8192);var total=0;while(true){val n=input.read(buffer);if(n<0)break;total+=n;if(total>25*1024*1024)return null;out.write(buffer,0,n)};out.toByteArray()}
             val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
@@ -1724,7 +1730,7 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
     private fun openWeb(e:Entry){
-        val url=e.web.ifBlank{"https://drive.google.com/open?id=${e.id}"}
+        val url=driveLink(e)
         runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(url)))}.onFailure{Toast.makeText(this,"Nessuna app disponibile",Toast.LENGTH_SHORT).show()}
     }
     private fun sheet(title:String,options:List<String>,callback:(Int)->Unit){
@@ -1882,12 +1888,22 @@ class MainActivity : AppCompatActivity() {
                 thumbnails.evictAll();thumbnailDisk().deleteRecursively();settings()
             }
         }
+        line(local)
+        item(local,"Svuota cache elenco file","Il prossimo avvio richiederà un nuovo caricamento"){
+            confirmOperation("Svuota cache elenco","Rimuovere gli elenchi salvati? Le copie offline e gli originali resteranno intatti."){
+                listingPrefs.edit().clear().apply()
+                listingCached=false
+                settings()
+            }
+        }
         body.addView(local)
         heading("Informazioni")
         val info=group()
-        item(info,"Informazioni su Drive"){AlertDialog.Builder(this).setTitle("Drive").setMessage("Versione di anteprima").setPositiveButton("OK",null).show()}
+        item(info,"Informazioni su Drive"){val version=packageManager.getPackageInfo(packageName,0);AlertDialog.Builder(this).setTitle("Drive").setMessage("Versione "+version.versionName+" · Build "+version.longVersionCode).setPositiveButton("OK",null).show()}
         line(info)
-        item(info,"Privacy","Dati e autorizzazioni"){operationMessage("Privacy","Drive usa l'account Google per accedere ai file autorizzati. Le copie offline restano nella memoria privata dell'app; le anteprime sono temporanee. Puoi rimuovere le copie, svuotare la cache o revocare l'accesso dalle impostazioni. Non vengono inviati file a un server SamDrive.")}
+        item(info,"Privacy","Dati e autorizzazioni"){
+            operationMessage("Privacy","SamDrive usa l'autorizzazione Google Drive per visualizzare e gestire i file, le cartelle e i permessi richiesti. Il token è mantenuto in memoria; l'indirizzo dell'account, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app. Le modifiche in attesa vengono inviate a Google Drive secondo le preferenze di rete. La scansione usa Google Play Services. Quando scegli una app esterna, questa riceve solo il file o link condiviso. SamDrive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure revocare l'accesso dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
+        }
         body.addView(info)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)
         setContentView(root)

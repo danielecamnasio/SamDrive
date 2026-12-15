@@ -49,6 +49,24 @@ jobs:
           test -n "$KEY_ALIAS"
           test -n "$KEY_PASSWORD"
           gradle --no-daemon :app:assembleDebug
+      - name: Android lint and unit tests
+        env:
+          GH_ACCESS_TOKEN: ${{ secrets.GH_ACCESS_TOKEN }}
+          GH_USERNAME: ${{ github.repository_owner }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SAMDRIVE_VERSION_CODE: ${{ github.run_number }}
+        run: gradle --no-daemon :app:lintDebug :app:testDebugUnitTest
+      - name: Upload lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SamDrive-quality-reports
+          path: |
+            app/build/reports/lint-results-debug.*
+            app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
       - name: Verify APK OAuth signing certificate
         run: |
           APK="$(find app/build/outputs/apk/debug -name '*.apk' | head -1)"

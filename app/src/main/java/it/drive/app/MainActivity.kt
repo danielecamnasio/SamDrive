@@ -371,10 +371,11 @@ class MainActivity : AppCompatActivity() {
         val input=AppCompatEditText(this).apply{
             hint="Indirizzo email";inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;isSingleLine=true
         }
+        val roleIds=shareRoleLabels.map{View.generateViewId()}
         val roles=RadioGroup(this).apply{
             orientation=RadioGroup.VERTICAL
-            shareRoleLabels.forEachIndexed{i,label->addView(RadioButton(this@MainActivity).apply{id=100+i;text=label;setTextColor(ink)})}
-            check(100)
+            shareRoleLabels.forEachIndexed{i,label->addView(RadioButton(this@MainActivity).apply{id=roleIds[i];text=label;setTextColor(ink)})}
+            check(roleIds.first())
         }
         val notify=CheckBox(this).apply{text="Invia notifica via email";isChecked=true;setTextColor(ink)}
         val body=col().apply{
@@ -386,7 +387,7 @@ class MainActivity : AppCompatActivity() {
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val recipient=input.text.toString().trim()
             if(!android.util.Patterns.EMAIL_ADDRESS.matcher(recipient).matches()){input.error="Inserisci un indirizzo email valido";return@setOnClickListener}
-            val index=(roles.checkedRadioButtonId-100).coerceIn(0,2)
+            val index=roleIds.indexOf(roles.checkedRadioButtonId).coerceAtLeast(0)
             val send=notify.isChecked
             d.dismiss()
             confirmOperation("Conferma condivisione","Concedere a $recipient il ruolo "+shareRoleLabels[index]+" su "+entries.size+" elementi?"){
@@ -1346,7 +1347,7 @@ class MainActivity : AppCompatActivity() {
     private fun col()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
     private fun row()=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
     private fun shape(c:Int,r:Int)=GradientDrawable().apply{setColor(c);cornerRadius=dp(r).toFloat()}
-    private fun txt(s:String,z:Float=16f,b:Boolean=false,c:Int=ink)=AppCompatTextView(this).apply{text=s;textSize=z;setTextColor(c);if(b)typeface=Typeface.create("sans-serif-medium",0);gravity=Gravity.CENTER_VERTICAL}
+    private fun txt(s:String,z:Float=16f,b:Boolean=false,c:Int=ink)=AppCompatTextView(this).apply{text=s;textSize=z;setTextColor(c);if(b)typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL);gravity=Gravity.CENTER_VERTICAL}
     private fun button(s:String,run:()->Unit)=txt(s,16f,true,accent).apply{gravity=Gravity.CENTER;setPadding(dp(14),dp(12),dp(14),dp(12));isFocusable=true;setOnClickListener{run()}}
     private fun section(body:LinearLayout,s:String){body.addView(txt(s,20f,true).apply{setPadding(0,dp(22),0,dp(12))})}
     private fun panel()=col().apply{background=shape(card,24);setPadding(dp(16),dp(12),dp(16),dp(12))}
@@ -1934,18 +1935,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun sideMenu(){
+        val panelId=View.generateViewId()
         val d=object:android.app.Dialog(this){
             var closing=false
             override fun dismiss(){
                 if(closing)return
-                val panel=findViewById<View>(12345)
+                val panel=findViewById<View>(panelId)
                 if(panel==null){super.dismiss();return}
                 closing=true
                 panel.animate().translationX(-panel.width.toFloat()).setDuration(220).withEndAction{super.dismiss()}.start()
             }
         }
         val p=col().apply{
-            id=12345
+            id=panelId
             background=shape(if(dark)0xe6333333.toInt() else 0xe6e6e6e6.toInt(),24)
             clipToOutline=true
             setPadding(dp(16),dp(16),dp(16),dp(24))

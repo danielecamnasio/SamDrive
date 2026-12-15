@@ -219,7 +219,7 @@ class MainActivity : AppCompatActivity() {
             val scale=minOf(width,height)/24f
             canvas.save();canvas.translate((width-24*scale)/2,(height-24*scale)/2);canvas.scale(scale,scale)
             when(index){
-                0->{canvas.drawLine(3f,12f,19f,12f,pen);canvas.drawLine(14f,7f,19f,12f,pen);canvas.drawLine(14f,17f,19f,12f,pen);canvas.drawLine(21f,5f,21f,19f,pen)}
+                0->{if(tab==4){canvas.drawArc(4f,5f,20f,21f,-90f,285f,false,pen);canvas.drawLine(4f,5f,4f,12f,pen);canvas.drawLine(4f,5f,11f,5f,pen)}else{canvas.drawLine(3f,12f,19f,12f,pen);canvas.drawLine(14f,7f,19f,12f,pen);canvas.drawLine(14f,17f,19f,12f,pen);canvas.drawLine(21f,5f,21f,19f,pen)}}
                 1->{canvas.drawRoundRect(8f,8f,21f,21f,2f,2f,pen);val p=android.graphics.Path().apply{moveTo(16f,5f);lineTo(16f,3f);lineTo(3f,3f);lineTo(3f,16f);lineTo(5f,16f)};canvas.drawPath(p,pen)}
                 2->{canvas.drawLine(4f,6f,20f,6f,pen);canvas.drawLine(9f,3f,15f,3f,pen);val p=android.graphics.Path().apply{moveTo(6f,6f);lineTo(7f,21f);lineTo(17f,21f);lineTo(18f,6f)};canvas.drawPath(p,pen);canvas.drawLine(10f,10f,10f,17f,pen);canvas.drawLine(14f,10f,14f,17f,pen)}
                 else->{pen.style=android.graphics.Paint.Style.FILL;for(y in listOf(5f,12f,19f))canvas.drawCircle(12f,y,1.7f,pen);pen.style=android.graphics.Paint.Style.STROKE}
@@ -230,7 +230,7 @@ class MainActivity : AppCompatActivity() {
     private fun selectionBar():View=row().apply{
         background=shape(if(dark)0xf0333333.toInt() else 0xf0e6e6e6.toInt(),32)
         gravity=Gravity.CENTER;setPadding(dp(8),0,dp(8),0)
-        (if(tab==4)listOf("Ripristina","Scarica","Elimina","Altro") else listOf("Sposta","Copia","Elimina","Altro")).forEachIndexed{i,label->
+        (if(tab==4)listOf(0 to "Ripristina",2 to "Elimina") else listOf(0 to "Sposta",1 to "Copia",2 to "Elimina",3 to "Altro")).forEach{(i,label)->
             addView(col().apply{
                 gravity=Gravity.CENTER
                 addView(actionIcon(i),LinearLayout.LayoutParams(dp(24),dp(24)).apply{gravity=Gravity.CENTER_HORIZONTAL})
@@ -431,6 +431,40 @@ class MainActivity : AppCompatActivity() {
         }else driveJson(token,filePath(id)+"/copy?fields=id","POST",body)
     }
     private fun unavailable(){Toast.makeText(this,"Funzione in preparazione",Toast.LENGTH_SHORT).show()}
+    private class TransferState{
+        @Volatile var cancelled=false
+        @Volatile var connection:java.net.HttpURLConnection?=null
+        var lastUpdate=0L
+        var update:((String,Int)->Unit)?=null
+    }
+    @Volatile private var transferState:TransferState?=null
+    private fun checkTransfer(){
+        if(transferState?.cancelled==true)throw java.io.InterruptedIOException("Trasferimento annullato")
+    }
+    private fun transferProgress(message:String,percent:Int,force:Boolean=false){
+        val state=transferState ?: return
+        val now=android.os.SystemClock.elapsedRealtime()
+        if(force || now-state.lastUpdate>=150){
+            state.lastUpdate=now
+            runOnUiThread{if(transferState===state && !state.cancelled)state.update?.invoke(message,percent)}
+        }
+    }
+    private fun transferBytes(input:java.io.InputStream,output:java.io.OutputStream,name:String,total:Long?){
+        val buffer=ByteArray(65536)
+        var count=0L
+        transferProgress(name+" · 0 B",if(total!=null && total>0)0 else -1,true)
+        while(true){
+            checkTransfer()
+            val n=input.read(buffer)
+            if(n<0)break
+            checkTransfer()
+            output.write(buffer,0,n);count+=n
+            val pct=if(total!=null && total>0)(count.toDouble()/total*100).toInt().coerceIn(0,100) else -1
+            transferProgress(name+" · "+formatSize(count)+(if(total!=null)" / "+formatSize(total) else ""),pct)
+        }
+        checkTransfer()
+        transferProgress(name+" · "+formatSize(count),100,true)
+    }
     private var operationBusy=false
     private var uploadParent:String?=null
     private var uploadAccount:String?=null
@@ -442,9 +476,9 @@ class MainActivity : AppCompatActivity() {
         uploadParent=null;uploadAccount=null
         if(uris.isNotEmpty()){
             if(parent==null || email==null || accountLabel!=email){operationMessage("Caricamento","Account o destinazione non più disponibili. Seleziona nuovamente i file.")}
-            else runDriveOperation("Caricamento file"){token->
+            else runDriveOperation("Caricamento file",transfer=true){token->
                 var done=0
-                try{for(uri in uris){uploadDocument(token,parent,uri);done++}}
+                try{for(uri in uris){checkTransfer();uploadDocument(token,parent,uri);done++}}
                 catch(e:Exception){throw java.io.IOException("$done di ${uris.size} file caricati. "+(e.message?:"Errore di caricamento"),e)}
                 "$done file caricati"
             }
@@ -456,13 +490,16 @@ class MainActivity : AppCompatActivity() {
         downloadEntry=null;downloadAccount=null
         if(uri!=null){
             if(entry==null || email==null || accountLabel!=email){operationMessage("Download","Sessione non disponibile. Riprova.")}
-            else runDriveOperation("Download",false){token->
-                val conn=driveConnection(token,"files/${android.net.Uri.encode(entry.id.orEmpty())}?alt=media")
+            else runDriveOperation("Download",false,transfer=true){token->
+                val spec=downloadSpec(entry.name,entry.mime)
+                val temp=java.io.File.createTempFile("samdrive-download-",".tmp",cacheDir)
                 try{
-                    checkDriveResponse(conn)
+                    temp.outputStream().use{out->downloadMedia(token,entry.id!!,spec,out)}
+                    checkTransfer()
+                    transferProgress("Salvataggio nel dispositivo…",-1,true)
                     val output=contentResolver.openOutputStream(uri,"w") ?: throw java.io.IOException("Impossibile scrivere il file")
-                    output.use{out->conn.inputStream.use{input->input.copyTo(out)}}
-                }finally{conn.disconnect()}
+                    output.use{out->temp.inputStream().use{input->input.copyTo(out)}}
+                }finally{temp.delete()}
                 "File scaricato"
             }
         }
@@ -471,10 +508,13 @@ class MainActivity : AppCompatActivity() {
         if(!isFinishing && !isDestroyed)AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("OK",null).show()
     }
     private fun driveConnection(token:String,path:String,method:String="GET",upload:Boolean=false):java.net.HttpURLConnection{
+        checkTransfer()
         val base=if(upload)"https://www.googleapis.com/upload/drive/v3/" else "https://www.googleapis.com/drive/v3/"
         return (java.net.URL(base+path).openConnection() as java.net.HttpURLConnection).apply{
             requestMethod=method;connectTimeout=20000;readTimeout=60000
             setRequestProperty("Authorization","Bearer $token")
+            transferState?.connection=this
+            checkTransfer()
         }
     }
     private fun checkDriveResponse(conn:java.net.HttpURLConnection){
@@ -486,28 +526,45 @@ class MainActivity : AppCompatActivity() {
             else->"Errore Google Drive ($code)"
         })
     }
-    private fun runDriveOperation(title:String,refresh:Boolean=true,work:(String)->String){
+    private fun runDriveOperation(title:String,refresh:Boolean=true,transfer:Boolean=false,work:(String)->String){
         val token=accessToken
         val email=accountLabel
         if(token==null || email==null){operationMessage(title,"Collega un account Google Drive.");return}
         if(operationBusy)return
         operationBusy=true
+        val state=if(transfer)TransferState() else null
+        transferState=state
+        val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;isIndeterminate=true;progressTintList=android.content.res.ColorStateList.valueOf(accent)}
+        val status=txt("Operazione in corso…",14f,false,muted).apply{gravity=Gravity.CENTER;setPadding(0,dp(12),0,0)}
         val box=col().apply{
             setPadding(dp(24),dp(16),dp(24),dp(20))
-            addView(ProgressBar(this@MainActivity),LinearLayout.LayoutParams(dp(40),dp(40)).apply{gravity=Gravity.CENTER})
-            addView(txt("Operazione in corso…",14f,false,muted).apply{gravity=Gravity.CENTER;setPadding(0,dp(12),0,0)})
+            addView(bar,LinearLayout.LayoutParams(-1,dp(8)))
+            addView(status)
         }
-        val progress=AlertDialog.Builder(this).setTitle(title).setView(box).setCancelable(false).show()
+        val builder=AlertDialog.Builder(this).setTitle(title).setView(box).setCancelable(false)
+        if(transfer)builder.setNegativeButton("Annulla",null)
+        val progress=builder.show()
+        state?.update={message,percent->status.text=message;bar.isIndeterminate=percent<0;if(percent>=0)bar.progress=percent
+            if(message=="Salvataggio nel dispositivo…")progress.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled=false
+        }
+        if(state!=null)progress.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener{
+            state.cancelled=true
+            status.text="Annullamento… I file già completati vengono conservati."
+            it.isEnabled=false
+            val connection=state.connection
+            if(connection!=null)Thread{runCatching{connection.disconnect()}}.start()
+        }
         Thread{
             val result=runCatching{work(token)}
             runOnUiThread{
                 operationBusy=false
+                transferState=null
                 if(!isFinishing && !isDestroyed){
                     progress.dismiss()
                     if(accountLabel==email){
                         if(refresh){selecting=false;selected.clear();loadRootFiles();render()}
                         result.onSuccess{Toast.makeText(this,it,Toast.LENGTH_SHORT).show()}
-                            .onFailure{operationMessage(title,it.message?:"Operazione non riuscita")}
+                            .onFailure{operationMessage(title,if(state?.cancelled==true)"Trasferimento annullato. I file già completati sono conservati." else it.message?:"Operazione non riuscita")}
                     }
                 }
             }
@@ -563,20 +620,97 @@ class MainActivity : AppCompatActivity() {
             val knownSize=size
             if(knownSize!=null)conn.setFixedLengthStreamingMode(knownSize+prefix.size+suffix.size) else conn.setChunkedStreamingMode(65536)
             val input=contentResolver.openInputStream(uri) ?: throw java.io.IOException("Impossibile leggere $name")
-            input.use{source->conn.outputStream.use{out->out.write(prefix);source.copyTo(out);out.write(suffix)}}
+            input.use{source->conn.outputStream.use{out->out.write(prefix);transferBytes(source,out,name,size);out.write(suffix)}}
             checkDriveResponse(conn);conn.inputStream.use{it.readBytes()}
         }finally{conn.disconnect()}
+    }
+    private data class DownloadSpec(val name:String,val mime:String,val export:Boolean=false)
+    private fun downloadSpec(name:String,mime:String):DownloadSpec{
+        val pair=when(mime){
+            "application/vnd.google-apps.document"->"application/vnd.openxmlformats-officedocument.wordprocessingml.document" to ".docx"
+            "application/vnd.google-apps.spreadsheet"->"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" to ".xlsx"
+            "application/vnd.google-apps.presentation"->"application/vnd.openxmlformats-officedocument.presentationml.presentation" to ".pptx"
+            "application/vnd.google-apps.drawing"->"application/pdf" to ".pdf"
+            else->null
+        }
+        if(pair!=null)return DownloadSpec(if(name.endsWith(pair.second,true))name else name+pair.second,pair.first,true)
+        if(mime.startsWith("application/vnd.google-apps."))throw java.io.IOException("Formato Google non esportabile: $name")
+        return DownloadSpec(name,mime.ifBlank{"application/octet-stream"})
+    }
+    private fun downloadMedia(token:String,id:String,spec:DownloadSpec,output:java.io.OutputStream){
+        val path=filePath(id)+(if(spec.export)"/export?mimeType="+android.net.Uri.encode(spec.mime) else "?alt=media")
+        val conn=driveConnection(token,path)
+        try{
+            checkDriveResponse(conn)
+            conn.inputStream.use{input->transferBytes(input,output,spec.name,conn.contentLengthLong.takeIf{it>=0})}
+        }finally{conn.disconnect()}
+    }
+    private var treeEntries:List<Entry> = emptyList()
+    private var treeAccount:String?=null
+    private val treePicker=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()){uri->
+        val entries=treeEntries
+        val email=treeAccount
+        treeEntries=emptyList();treeAccount=null
+        if(uri!=null){
+            if(entries.isEmpty() || email==null || accountLabel!=email){operationMessage("Download","Sessione non disponibile. Riprova.")}
+            else runDriveOperation("Download",false,transfer=true){token->
+                val parent=android.provider.DocumentsContract.buildDocumentUriUsingTree(uri,android.provider.DocumentsContract.getTreeDocumentId(uri))
+                var done=0
+                try{for(entry in entries){checkTransfer();downloadTreeItem(token,uri,parent,entry.id!!);done++}}
+                catch(e:Exception){throw java.io.IOException("$done di "+entries.size+" elementi completati. "+(e.message?:"Errore"),e)}
+                "$done elementi scaricati"
+            }
+        }
+    }
+    private fun localDocumentName(tree:android.net.Uri,parent:android.net.Uri,name:String,folder:Boolean):String{
+        val childUri=android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree,android.provider.DocumentsContract.getDocumentId(parent))
+        val names=hashSetOf<String>()
+        val cursor=contentResolver.query(childUri,arrayOf(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME),null,null,null)
+            ?: throw java.io.IOException("Impossibile leggere la destinazione.")
+        cursor.use{while(it.moveToNext())names.add(it.getString(0))}
+        val safe=name.replace('/','_').replace('\\','_').trim().ifBlank{"File"}.let{if(it=="." || it=="..")"File" else it}
+        if(safe !in names)return safe
+        val dot=if(folder)-1 else (safe.lastIndexOf('.').takeIf{it>0} ?: -1)
+        val base=if(dot>0)safe.substring(0,dot) else safe
+        val ext=if(dot>0)safe.substring(dot) else ""
+        var n=1
+        while("$base ($n)$ext" in names)n++
+        return "$base ($n)$ext"
+    }
+    private fun downloadTreeItem(token:String,tree:android.net.Uri,parent:android.net.Uri,id:String){
+        checkTransfer()
+        val info=driveJson(token,filePath(id)+"?fields=name,mimeType")
+        val name=info.getString("name")
+        val mime=info.optString("mimeType")
+        val folder=mime=="application/vnd.google-apps.folder"
+        val spec=if(folder)DownloadSpec(name,android.provider.DocumentsContract.Document.MIME_TYPE_DIR) else downloadSpec(name,mime)
+        val chosen=localDocumentName(tree,parent,spec.name,folder)
+        val dest=android.provider.DocumentsContract.createDocument(contentResolver,parent,spec.mime,chosen)
+            ?: throw java.io.IOException("Impossibile creare $chosen")
+        if(folder){
+            val children=findDriveFiles(token,"'"+queryLiteral(id)+"' in parents and trashed = false","id")
+            for(child in children)downloadTreeItem(token,tree,dest,child.getString("id"))
+        }else{
+            try{
+                val output=contentResolver.openOutputStream(dest,"w") ?: throw java.io.IOException("Impossibile scrivere $chosen")
+                output.use{downloadMedia(token,id,spec,it)}
+            }catch(e:Exception){
+                runCatching{android.provider.DocumentsContract.deleteDocument(contentResolver,dest)}
+                throw e
+            }
+        }
     }
     private fun startDownload(entries:List<Entry>){
         val email=accountLabel
         if(accessToken==null || email==null){operationMessage("Download","Collega un account Google Drive.");return}
         if(operationBusy)return
+        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Download","Seleziona file di Google Drive.");return}
         val entry=entries.singleOrNull()
-        if(entry==null || entry.id==null || entry.kind=="folder" || entry.mime.startsWith("application/vnd.google-apps.")){
-            operationMessage("Download","Seleziona un singolo file non nativo di Google. Il download di cartelle, documenti Google e selezioni multiple non è ancora disponibile.")
-            return
+        if(entry==null || entry.kind=="folder"){
+            treeEntries=entries;treeAccount=email;treePicker.launch(null);return
         }
-        downloadEntry=entry;downloadAccount=email;downloadPicker.launch(entry.name)
+        val spec=try{downloadSpec(entry.name,entry.mime)}catch(e:Exception){operationMessage("Download",e.message?:"Formato non disponibile");return}
+        downloadEntry=entry;downloadAccount=email;downloadPicker.launch(spec.name)
     }
     private var quotaText="Spazio non disponibile"
     private var quotaPercent=0

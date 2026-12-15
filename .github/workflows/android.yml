@@ -49,6 +49,26 @@ jobs:
           test -n "$KEY_ALIAS"
           test -n "$KEY_PASSWORD"
           gradle --no-daemon :app:assembleDebug
+      - name: Inspect resolved dependencies and known vulnerabilities
+        env:
+          GH_ACCESS_TOKEN: ${{ secrets.GH_ACCESS_TOKEN }}
+          GH_USERNAME: ${{ github.repository_owner }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -o pipefail
+          mkdir -p app/build/reports/security
+          gradle --no-daemon -q :app:securityDependencyInventory | tee app/build/reports/security/dependencies.txt
+          python3 scripts/scan_dependencies.py app/build/reports/security/dependencies.txt app/build/reports/security/osv.json
+        continue-on-error: ${{ github.ref != 'refs/heads/main' }}
+      - name: Upload dependency security reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SamDrive-dependency-security
+          path: app/build/reports/security/
+          if-no-files-found: warn
       - name: Set up Java 25 for SESL9 lint checks
         uses: actions/setup-java@v5
         with:
@@ -86,6 +106,24 @@ jobs:
           test -x "$APKSIGNER"
           "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/samdrive-cert.txt
           grep -i 'SHA-1 digest: 167a83b27d97db184bc333a38e6be9b0ef2ca453' /tmp/samdrive-cert.txt
+      - name: Verify APK manifest and checksum
+        run: |
+          set -euo pipefail
+          APK="$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt -print | sort -V | tail -1)"
+          test -x "$AAPT"
+          mkdir -p app/build/reports/security
+          "$AAPT" dump badging "$APK" | tee app/build/reports/security/apk-badging.txt
+          grep -q "package: name='it.drive.app'" app/build/reports/security/apk-badging.txt
+          "$AAPT" dump xmltree "$APK" AndroidManifest.xml > app/build/reports/security/apk-manifest.txt
+          sha256sum "$APK" > app/build/reports/security/apk-sha256.txt
+          cp /tmp/samdrive-cert.txt app/build/reports/security/apk-signature.txt
+      - name: Upload APK verification reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: SamDrive-apk-verification
+          path: app/build/reports/security/
+          if-no-files-found: error
       - name: Remove signing keystore
         if: always()
         run: rm -f samdrive.jks

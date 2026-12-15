@@ -1511,10 +1511,10 @@ class MainActivity : AppCompatActivity() {
         when{
             accessToken==null->operationMessage("Drive",if(connecting)"Connessione in corso. Riprova tra poco." else "Ricollega l’account per aprire il file, oppure usa una copia offline.")
             e.kind=="image"->imageViewer(e)
-            e.mime=="application/pdf"->pdfViewer(e)
+            e.mime=="application/pdf" || e.mime in setOf("application/vnd.google-apps.document","application/vnd.google-apps.spreadsheet","application/vnd.google-apps.presentation","application/vnd.google-apps.drawing")->pdfViewer(e)
             e.mime.startsWith("video/") || e.mime.startsWith("audio/")->mediaViewer(e)
             e.mime.startsWith("text/") || e.mime=="application/json" || e.mime=="application/xml" || e.mime=="application/vnd.google-apps.document"->textViewer(e)
-            else->openWeb(e)
+            else->AlertDialog.Builder(this).setTitle(e.name).setMessage("Anteprima interna non disponibile per questo formato. Puoi scaricare il file.").setPositiveButton("Scarica"){_,_->startDownload(listOf(e))}.setNegativeButton("Chiudi",null).show()
         }
     }
     private inner class ZoomImage:ImageView(this@MainActivity){
@@ -1600,7 +1600,6 @@ class MainActivity : AppCompatActivity() {
         top.addView(button("‹"){d.dismiss()})
         val title=txt("",18f,true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.MIDDLE}
         top.addView(title,LinearLayout.LayoutParams(0,dp(48),1f))
-        top.addView(button("Apri in Drive"){openWeb(list[index])})
         box.addView(top)
         val frame=FrameLayout(this).apply{setBackgroundColor(Color.BLACK)}
         val image=ZoomImage()
@@ -1634,7 +1633,7 @@ class MainActivity : AppCompatActivity() {
         load()
     }
     private fun previewFile(token:String,e:Entry,limit:Long):java.io.File{
-        val path=filePath(e.id!!)+(if(e.mime=="application/vnd.google-apps.document")"/export?mimeType=text%2Fplain" else "?alt=media")
+        val path=filePath(e.id!!)+(if(e.mime in setOf("application/vnd.google-apps.document","application/vnd.google-apps.spreadsheet","application/vnd.google-apps.presentation","application/vnd.google-apps.drawing"))"/export?mimeType=application%2Fpdf" else "?alt=media")
         val conn=driveConnection(token,path)
         val temp=java.io.File.createTempFile("samdrive-preview-",".tmp",cacheDir)
         try{
@@ -1656,7 +1655,6 @@ class MainActivity : AppCompatActivity() {
         box.addView(row().apply{
             addView(button("‹"){d.dismiss()})
             addView(txt(e.name,18f,true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.MIDDLE},LinearLayout.LayoutParams(0,dp(48),1f))
-            addView(button("Apri in Drive"){openWeb(e)})
         })
         box.addView(body,LinearLayout.LayoutParams(-1,0,1f))
         d.setContentView(box);d.show();d.window?.setLayout(-1,-1)
@@ -1776,10 +1774,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }.start()
-    }
-    private fun openWeb(e:Entry){
-        val url=driveLink(e)
-        runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(url)))}.onFailure{Toast.makeText(this,"Nessuna app disponibile",Toast.LENGTH_SHORT).show()}
     }
     private fun sheet(title:String,options:List<String>,callback:(Int)->Unit){
         val d=android.app.Dialog(this);val p=panel();p.addView(txt("━━━━",16f,false,muted).apply{gravity=Gravity.CENTER});p.addView(txt(title,21f,true).apply{setPadding(dp(12),dp(12),0,dp(12))})

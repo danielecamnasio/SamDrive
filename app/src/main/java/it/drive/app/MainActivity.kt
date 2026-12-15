@@ -7,9 +7,6 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.GridLayoutManager
 import com.google.android.material.bottomsheet.BottomSheetDialog
-import com.google.android.material.floatingactionbutton.FloatingActionButton
-import com.google.android.material.bottomnavigation.BottomNavigationView
-import androidx.appcompat.widget.Toolbar
 import android.os.Bundle
 import android.content.res.Configuration
 import android.graphics.Color
@@ -1374,7 +1371,6 @@ class MainActivity : AppCompatActivity() {
     private val sortLabels=listOf("Nome","Tipo","Dimensione","Data di modifica")
     private var query=""
     private val tabs=listOf("Home","Speciali","Condivisi","File","Cestino")
-    private val icons=listOf("⌂","☆","♧","▱")
     private val dark get()=resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val ink get()=if(dark) 0xfff5f3fa.toInt() else 0xff18151e.toInt()
     private val muted get()=if(dark) 0xffbdb8cc.toInt() else 0xff655e76.toInt()
@@ -1972,7 +1968,7 @@ class MainActivity : AppCompatActivity() {
         item(info,"Informazioni su Drive"){val version=packageManager.getPackageInfo(packageName,0);AlertDialog.Builder(this).setTitle("Drive").setMessage("Versione "+version.versionName+" · Build "+version.longVersionCode).setPositiveButton("OK",null).show()}
         line(info)
         item(info,"Privacy","Dati e autorizzazioni"){
-            operationMessage("Privacy","SamDrive usa l'autorizzazione Google Drive per visualizzare e gestire i file, le cartelle e i permessi richiesti. Il token è mantenuto in memoria; l'indirizzo dell'account, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app. Le modifiche in attesa vengono sincronizzate con Google Drive secondo le preferenze di rete. Per i file compatibili viene aggiornato l’originale, conservando la revisione precedente; in caso di conflitto o formato non compatibile viene creata una copia separata. Per i documenti nativi Google, solo dopo conferma esplicita, la conversione può sostituire il contenuto originale; viene prima creata una copia di sicurezza su Drive. La scansione usa Google Play Services. Quando scegli una app esterna, questa riceve solo il file o link condiviso. SamDrive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure revocare l'accesso dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
+            operationMessage("Privacy","SamDrive usa l'autorizzazione Google Drive per visualizzare e gestire i file, le cartelle e i permessi richiesti. Il token è mantenuto in memoria; l'indirizzo dell'account, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app. Le modifiche in attesa vengono sincronizzate con Google Drive secondo le preferenze di rete. Per i file compatibili viene aggiornato l’originale, conservando la revisione precedente; in caso di conflitto o formato non compatibile viene creata una copia separata. Per i documenti nativi Google, solo dopo conferma esplicita, la conversione può sostituire il contenuto originale; viene prima creata una copia di sicurezza su Drive. La scansione usa Google Play Services. Quando scegli un'app esterna, questa riceve solo il file o link condiviso. SamDrive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure revocare l'accesso dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
         }
         body.addView(info)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)

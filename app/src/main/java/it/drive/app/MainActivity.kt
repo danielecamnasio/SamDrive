@@ -1510,6 +1510,7 @@ class MainActivity : AppCompatActivity() {
         }
         when{
             accessToken==null->operationMessage("Drive",if(connecting)"Connessione in corso. Riprova tra poco." else "Ricollega l’account per aprire il file, oppure usa una copia offline.")
+            OfficePreview.supports(e.name)->officeViewer(e)
             e.kind=="image"->imageViewer(e)
             e.mime=="application/pdf" || e.mime in setOf("application/vnd.google-apps.document","application/vnd.google-apps.spreadsheet","application/vnd.google-apps.presentation","application/vnd.google-apps.drawing")->pdfViewer(e)
             e.mime.startsWith("video/") || e.mime.startsWith("audio/")->mediaViewer(e)
@@ -1659,6 +1660,22 @@ class MainActivity : AppCompatActivity() {
         box.addView(body,LinearLayout.LayoutParams(-1,0,1f))
         d.setContentView(box);d.show();d.window?.setLayout(-1,-1)
         return d
+    }
+    private fun officeViewer(e:Entry){
+        val token=accessToken ?: return
+        val email=accountLabel
+        val content=txt("Caricamento…",16f).apply{gravity=Gravity.TOP;setPadding(dp(12),dp(12),dp(12),dp(12));setTextIsSelectable(true)}
+        val body=col()
+        body.addView(txt("Anteprima semplificata · sola lettura",14f,false,muted))
+        body.addView(ScrollView(this).apply{addView(content)},LinearLayout.LayoutParams(-1,0,1f))
+        val d=previewDialog(e,body)
+        Thread{
+            val result=runCatching{
+                val temp=previewFile(token,e,25L*1024*1024)
+                try{OfficePreview.extract(temp,e.name)}finally{temp.delete()}
+            }
+            runOnUiThread{if(d.isShowing && email==accountLabel)content.text=result.getOrElse{it.message?:"Anteprima non disponibile"}}
+        }.start()
     }
     private fun textViewer(e:Entry){
         val token=accessToken ?: return

@@ -154,3 +154,33 @@ jobs:
           name: SamDrive-1.0.0-personal
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+  publish-personal-1-0-0:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SamDrive-1.0.0-personal
+          path: release
+      - name: Publish verified APK in private repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
+          if gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Version 1.0.0 already exists; preserving original release"
+            exit 0
+          fi
+          APK="$(find release -type f -name '*.apk' -print -quit)"
+          test -f "$APK"
+          cp "$APK" SamDrive-1.0.0.apk
+          sha256sum SamDrive-1.0.0.apk > SamDrive-1.0.0.sha256
+          gh release create v1.0.0 SamDrive-1.0.0.apk SamDrive-1.0.0.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "SamDrive 1.0.0" \
+            --notes "Versione personale. APK release firmato, controlli CI superati. Nessuna distribuzione pubblica. Consultare docs/RELEASE-1.0.0.md per le limitazioni."

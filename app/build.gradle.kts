@@ -1,6 +1,6 @@
 plugins { id("com.android.application") }
 android { namespace = "it.drive.app"; compileSdk = 37
- defaultConfig { applicationId = "it.drive.app"; minSdk = 31; targetSdk = 35; versionCode = System.getenv("SAMDRIVE_VERSION_CODE")?.toIntOrNull() ?: 1; versionName = "0.1.0" }
+ defaultConfig { applicationId = "it.drive.app"; minSdk = 31; targetSdk = 35; versionCode = System.getenv("SAMDRIVE_VERSION_CODE")?.toIntOrNull() ?: 1; versionName = "1.0.0" }
  signingConfigs {
     if (System.getenv("KEYSTORE_PASSWORD") != null) {
         create("permanent") {
@@ -12,7 +12,18 @@ android { namespace = "it.drive.app"; compileSdk = 37
         }
     }
  }
- buildTypes { getByName("debug") { signingConfigs.findByName("permanent")?.let { signingConfig = it } } }
+ buildTypes {
+    getByName("debug") {
+        signingConfigs.findByName("permanent")?.let { signingConfig = it }
+    }
+    getByName("release") {
+        signingConfigs.findByName("permanent")?.let { signingConfig = it }
+        isDebuggable = false
+        // Keep SESL reflection and resources intact for the first personal release.
+        isMinifyEnabled = false
+        isShrinkResources = false
+    }
+ }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 
@@ -38,7 +49,7 @@ configurations.implementation {
 // Resolve exact versions, including transitives, for the security inventory.
 tasks.register("securityDependencyInventory") {
     doLast {
-        val configuration = configurations.getByName("debugRuntimeClasspath")
+        val configuration = configurations.getByName("releaseRuntimeClasspath")
         val components = configuration.incoming.resolutionResult.allComponents
         components.mapNotNull { it.id as? org.gradle.api.artifacts.component.ModuleComponentIdentifier }
             .map { it.group + ":" + it.module + ":" + it.version }

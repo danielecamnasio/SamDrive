@@ -18,6 +18,7 @@ android { namespace = "it.drive.app"; compileSdk = 37
 
 dependencies {
     implementation("com.google.android.gms:play-services-auth:22.0.0")
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
     implementation("sesl.androidx.core:core:1.19.0+1.0.29-sesl9+rev6")
     implementation("sesl.androidx.appcompat:appcompat:1.8.0+1.0.38-sesl9+rev8")
     implementation("sesl.androidx.fragment:fragment:1.9.0+1.0.6-sesl9+rev2")

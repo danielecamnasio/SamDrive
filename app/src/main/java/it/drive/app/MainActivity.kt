@@ -166,7 +166,7 @@ class MainActivity : AppCompatActivity() {
             restoringSession=false;retryUnauthorized=false;connecting=false
             sessionPrefs.edit().remove("account_email").apply()
             query="";demo=false;folders.clear();globalSearch=false;quotaText="Spazio non disponibile";quotaPercent=0
-            thumbnails.evictAll();loadGeneration++;realEntries=emptyList();filesLoaded=false;filesLoading=false;filesError=null;filesRetryPending=false
+            thumbnails.evictAll();folderCounts.clear();loadGeneration++;realEntries=emptyList();filesLoaded=false;filesLoading=false;filesError=null;filesRetryPending=false
             if(settingsOpen)settings() else render()
             Toast.makeText(this,"Account scollegato e accesso revocato",Toast.LENGTH_SHORT).show()
         }.addOnFailureListener(this){
@@ -720,6 +720,51 @@ class MainActivity : AppCompatActivity() {
     private var filesError:String?=null
     private var filesLoaded=false
     private var loadGeneration=0
+    private val folderCounts=mutableMapOf<String,Int>()
+    private fun fetchFolderCounts(token:String,email:String,generation:Int,entries:List<Entry>){
+        val ids=entries.filter{it.kind=="folder"}.mapNotNull{it.id}.distinct()
+        if(ids.isEmpty())return
+        Thread{
+            for(batch in ids.chunked(12)){
+                val counts=batch.associateWith{0}.toMutableMap()
+                val clause=batch.joinToString(" or "){"'"+queryLiteral(it)+"' in parents"}
+                val result=runCatching{
+                    val children=findDriveFiles(token,"trashed = false and ($clause)","id,parents")
+                    for(child in children){
+                        val parents=child.optJSONArray("parents") ?: continue
+                        for(i in 0 until parents.length()){
+                            val id=parents.optString(i)
+                            if(counts.containsKey(id))counts[id]=(counts[id]?:0)+1
+                        }
+                    }
+                    counts
+                }
+                if(result.isSuccess)runOnUiThread{
+                    if(!isDestroyed && !isFinishing && generation==loadGeneration && accountLabel==email){
+                        folderCounts.putAll(result.getOrThrow())
+                        if(!settingsOpen)updateFolderCountLabels()
+                    }
+                }
+            }
+        }.start()
+    }
+    private val countLabels=mutableListOf<Pair<String,java.lang.ref.WeakReference<android.widget.TextView>>>()
+    private fun folderCountText(e:Entry):String{
+        val n=e.id?.let{folderCounts[it]}
+        return if(n==null){if(e.id==null)e.detail else "Cartella"}else if(n==1)"1 elemento" else "$n elementi"
+    }
+    private fun countLabel(e:Entry):android.widget.TextView=txt(folderCountText(e),14f,false,muted).apply{
+        e.id?.let{countLabels.add(it to java.lang.ref.WeakReference<android.widget.TextView>(this))}
+    }
+    private fun updateFolderCountLabels(){
+        val iterator=countLabels.iterator()
+        while(iterator.hasNext()){
+            val (id,ref)=iterator.next()
+            val label=ref.get()
+            if(label==null)iterator.remove()
+            else folderCounts[id]?.let{label.text=if(it==1)"1 elemento" else "$it elementi"}
+        }
+    }
     private fun loadRootFiles(retried:Boolean=false){
         val token=accessToken ?: return
         val email=accountLabel ?: return
@@ -728,7 +773,7 @@ class MainActivity : AppCompatActivity() {
         val parent=folders.lastOrNull()?.id ?: "root"
         val escaped=query.replace("\\","\\\\").replace("'","\\'")
         val filter=if(globalSearch && query.isNotBlank())"trashed = false and name contains '$escaped'" else when(currentTab){0->"trashed = false and mimeType != 'application/vnd.google-apps.folder'";1->"trashed = false and starred = true";2->"trashed = false and sharedWithMe = true";4->"trashed = true";else->"'$parent' in parents and trashed = false"}
-        filesLoaded=false;realEntries=emptyList()
+        filesLoaded=false;realEntries=emptyList();folderCounts.clear()
         filesLoading=true;filesError=null
         Thread {
             try{
@@ -778,6 +823,7 @@ class MainActivity : AppCompatActivity() {
                     if(!isDestroyed && !isFinishing && generation==loadGeneration && accountLabel==email){
                         realEntries=if(currentTab==0)entries.take(12) else entries;filesLoading=false;filesLoaded=true
                         if(!settingsOpen)render()
+                        if(currentTab!=4)fetchFolderCounts(token,email,generation,realEntries)
                     }
                 }
             }catch(e:Exception){
@@ -873,7 +919,7 @@ class MainActivity : AppCompatActivity() {
             val labels=col().apply{
                 setPadding(dp(18),0,0,0)
                 addView(txt(e.name,19f).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
-                addView(row().apply{addView(txt(dateLabel(e),14f,false,muted),LinearLayout.LayoutParams(0,-2,1f));addView(txt(if(e.kind=="folder")"Cartella" else e.detail,14f,false,muted))})
+                addView(row().apply{addView(txt(dateLabel(e),14f,false,muted),LinearLayout.LayoutParams(0,-2,1f));addView(if(e.kind=="folder")countLabel(e) else txt(e.detail,14f,false,muted))})
             }
             addView(labels,LinearLayout.LayoutParams(0,-2,1f))
             setOnClickListener{tapEntry(e)};setOnLongClickListener{toggleSelection(e);true}
@@ -1134,14 +1180,80 @@ class MainActivity : AppCompatActivity() {
         val bounds=windowManager.currentWindowMetrics.bounds
         d.window?.setLayout((resources.displayMetrics.widthPixels*0.84f).toInt(),bounds.height())
     }
+    private fun navigateBreadcrumb(depth:Int){
+        selecting=false;selected.clear();globalSearch=false;query="";tab=3;folderOrigin=3
+        while(folders.size>depth)folders.removeAt(folders.lastIndex)
+        if(accessToken!=null)loadRootFiles()
+        render()
+    }
+    private fun breadcrumb():View=HorizontalScrollView(this).apply{
+        background=shape(if(dark)0xff403c59.toInt() else 0xffe5dcfa.toInt(),100)
+        clipToOutline=true;isHorizontalScrollBarEnabled=false;isFillViewport=true
+        val path=row().apply{
+            setPadding(dp(8),0,dp(8),0)
+            addView(navIcon(R.drawable.ic_nav_home,accent).apply{
+                contentDescription="Torna a I miei file";setOnClickListener{navigateBreadcrumb(0)}
+            },LinearLayout.LayoutParams(dp(42),dp(48)))
+            addView(button("I miei file"){navigateBreadcrumb(0)}.apply{setPadding(dp(4),0,dp(8),0)},LinearLayout.LayoutParams(-2,dp(48)))
+            if(globalSearch){
+                addView(txt(" ›  Ricerca: $query",14f,true,accent),LinearLayout.LayoutParams(-2,dp(48)))
+            }else folders.forEachIndexed{i,e->
+                addView(txt("›",18f,false,accent),LinearLayout.LayoutParams(-2,dp(48)))
+                addView(button(e.name){navigateBreadcrumb(i+1)}.apply{
+                    setSingleLine(true);maxWidth=dp(240);ellipsize=android.text.TextUtils.TruncateAt.MIDDLE
+                    setPadding(dp(10),0,dp(10),0)
+                },LinearLayout.LayoutParams(-2,dp(48)))
+            }
+        }
+        addView(path,FrameLayout.LayoutParams(-2,dp(48)))
+        post{fullScroll(View.FOCUS_RIGHT)}
+    }
+    private var refreshScroll:ScrollView?=null
+    private var pullX=0f
+    private var pullY=0f
+    private var pullEligible=false
+    override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean{
+        when(event.actionMasked){
+            android.view.MotionEvent.ACTION_DOWN->{
+                pullX=event.x;pullY=event.y
+                val view=refreshScroll
+                val bounds=android.graphics.Rect()
+                pullEligible=!settingsOpen && !selecting && !demo && !operationBusy && !filesLoading && accessToken!=null &&
+                    view!=null && view.scrollY==0 && view.getGlobalVisibleRect(bounds) &&
+                    bounds.contains(event.rawX.toInt(),event.rawY.toInt()) &&
+                    event.rawY<bounds.bottom-dp(130)
+            }
+            android.view.MotionEvent.ACTION_POINTER_DOWN,android.view.MotionEvent.ACTION_CANCEL->pullEligible=false
+            android.view.MotionEvent.ACTION_UP->{
+                val dy=event.y-pullY
+                val dx=kotlin.math.abs(event.x-pullX)
+                val trigger=pullEligible && dy>dp(90) && dy>dx*1.6f && refreshScroll?.scrollY==0
+                pullEligible=false
+                if(trigger){
+                    val cancel=android.view.MotionEvent.obtain(event)
+                    cancel.action=android.view.MotionEvent.ACTION_CANCEL
+                    super.dispatchTouchEvent(cancel);cancel.recycle()
+                    refreshFromGesture();return true
+                }
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+    private fun refreshFromGesture(){
+        if(accessToken==null || demo || filesLoading || selecting || operationBusy || settingsOpen)return
+        Toast.makeText(this,"Aggiornamento…",Toast.LENGTH_SHORT).show()
+        loadRootFiles();render()
+    }
     private fun render(){
         settingsOpen=false
+        countLabels.clear()
         window.statusBarColor=bg;window.navigationBarColor=bg
         window.decorView.systemUiVisibility=if(dark)0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val root=FrameLayout(this).apply{setBackgroundColor(bg);isFocusableInTouchMode=true;requestFocus()}
         root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
         val pageTitle=if(globalSearch)"Ricerca" else if(tab==0)"Drive" else if(tab==3)folders.lastOrNull()?.name ?: "I miei file" else tabs[tab]
         val scroll=ScrollView(this).apply{isFillViewport=true}
+        refreshScroll=scroll
         val content=col()
         if(selecting){content.addView(row().apply{setPadding(dp(16),dp(12),dp(16),dp(12));addView(col().apply{gravity=Gravity.CENTER;addView(txt(if(visibleEntries.isNotEmpty() && selected.containsAll(visibleEntries))"✓" else "○",25f,true,accent));addView(txt("Tutto",12f));setOnClickListener{if(selected.containsAll(visibleEntries))selected.clear() else selected.addAll(visibleEntries);render()}},LinearLayout.LayoutParams(dp(56),dp(60)));addView(txt(if(selected.size==1)"1 selezionato" else "${selected.size} selezionati",23f,true),LinearLayout.LayoutParams(0,-2,1f));addView(button("Annulla"){cancelSelection()})})}else scrollingHeader(scroll,content,pageTitle,if(folders.isEmpty())R.drawable.ic_nav_menu else R.drawable.ic_nav_back,if(folders.isEmpty())"Apri menu" else "Indietro",42f){if(folders.isEmpty())sideMenu() else onBackPressed()}
         val body=col().apply{setPadding(dp(16),0,dp(16),dp(16))}
@@ -1173,7 +1285,7 @@ class MainActivity : AppCompatActivity() {
                 }
             },LinearLayout.LayoutParams(0,-2,1f))
             controls.addView(navIcon(if(grid)R.drawable.ic_view_list else R.drawable.ic_view_grid,ink).apply{setPadding(dp(15),dp(15),dp(15),dp(15));contentDescription=if(grid)"Visualizza elenco" else "Visualizza griglia";setOnClickListener{grid=!grid;render()}},LinearLayout.LayoutParams(dp(48),dp(48)))
-            if(tab==3){body.addView(row().apply{background=shape(if(dark)0xff403c59.toInt() else 0xffe5dcfa.toInt(),24);setPadding(dp(12),dp(8),dp(12),dp(8));addView(button("⌂"){switch(3)});addView(txt(if(globalSearch)"Ricerca: $query" else (listOf("I miei file")+folders.map{it.name}).joinToString(" › "),14f,true,accent).apply{maxLines=2},LinearLayout.LayoutParams(0,-2,1f))})}
+            if(tab==3)body.addView(breadcrumb(),LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(4)})
             body.addView(controls)
             if(tab==4 && !demo && !selecting && realEntries.isNotEmpty())body.addView(button("Svuota cestino"){emptyTrash()})
             if(!demo){if(accountLabel!=null)realFiles(body)else empty(body)}else files(body,when(tab){1->listOf(Entry("Vacanze","24 elementi","folder"),Entry("Itinerario.pdf","1,4 MB","pdf"),Entry("Presentazione","3,8 MB","doc"),Entry("Milano.jpg","3,2 MB","doc"));2->listOf(Entry("Progetto condiviso","Condiviso con me","folder"));else->examples})

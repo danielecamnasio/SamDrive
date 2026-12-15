@@ -158,6 +158,7 @@ class MainActivity : AppCompatActivity() {
     private fun disconnectGoogle(){
         if(connecting)return
         val email=sessionPrefs.getString("account_email",null) ?: accountLabel ?: return
+        if(OfflineStore.pending(this,email).isNotEmpty()){operationMessage("Disconnessione","Sincronizza o annulla le modifiche offline in attesa prima di scollegare l’account.");return}
         connecting=true
         refreshHandler.removeCallbacks(refreshTask)
         val request=com.google.android.gms.auth.api.identity.RevokeAccessRequest.builder()
@@ -957,15 +958,15 @@ class MainActivity : AppCompatActivity() {
     private fun makeOffline(entries:List<Entry>){
         val email=accountLabel
         if(email==null || accessToken==null || demo){operationMessage("Offline","Collega un account Google Drive.");return}
-        if(entries.isEmpty() || entries.any{it.id==null || it.kind=="folder"}){operationMessage("Offline","Seleziona uno o più file. Le cartelle intere non sono ancora supportate offline.");return}
+        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Offline","Seleziona uno o più file o cartelle.");return}
         if(!OfflineStore.allowed(this)){operationMessage("Offline","La rete attuale non è consentita dalle preferenze di sincronizzazione. Modificale in Impostazioni Drive.");return}
-        confirmOperation("Disponibilità offline","Salvare una copia locale di "+entries.size+" file? Le copie sono di sola lettura e si aggiornano dal cloud."){
+        confirmOperation("Disponibilità offline","Salvare "+entries.size+" elementi, incluse le sottocartelle? Le copie si aggiornano dal cloud; puoi importare modifiche locali da Disponibili offline."){
             runDriveOperation("Salvataggio offline",refresh=true,transfer=true){token->
                 var done=0
-                try{for(e in entries){checkTransfer();transferProgress(e.name,-1,true);OfflineStore.save(this,email,e.id!!,token,cancelled={transferState?.cancelled==true});done++}}
-                catch(error:Exception){throw java.io.IOException("$done di "+entries.size+" file disponibili offline. "+(error.message?:"Errore"),error)}
+                try{for(e in entries){checkTransfer();transferProgress(e.name,-1,true);OfflineStore.saveTree(this,email,e.id!!,token,cancelled={transferState?.cancelled==true});done++}}
+                catch(error:Exception){OfflineStore.schedule(this);throw java.io.IOException("$done di "+entries.size+" elementi completati. "+(error.message?:"Errore"),error)}
                 OfflineStore.schedule(this)
-                "$done file disponibili offline"
+                "$done elementi disponibili offline"
             }
         }
     }
@@ -973,7 +974,7 @@ class MainActivity : AppCompatActivity() {
         val email=accountLabel
         if(email==null || accessToken==null){operationMessage("Sincronizza","Collega un account Google Drive.");return}
         if(!OfflineStore.allowed(this)){operationMessage("Sincronizza","Rete non consentita dalle preferenze di sincronizzazione.");return}
-        if(offlineItems().isEmpty()){operationMessage("Sincronizza","Nessun file disponibile offline.");return}
+        if(offlineItems().isEmpty() && OfflineStore.pending(this,email).isEmpty()){operationMessage("Sincronizza","Nessun file disponibile offline.");return}
         runDriveOperation("Sincronizzazione offline",refresh=false,transfer=true){token->
             val result=OfflineStore.sync(this,email,token){transferState?.cancelled==true}
             if(transferState?.cancelled==true)throw java.io.InterruptedIOException("Sincronizzazione annullata")
@@ -982,6 +983,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun openSaved(item:OfflineStore.Saved){
+        if(item.folder){showOffline(item.id);return}
         val email=offlineAccount() ?: return
         val current=OfflineStore.get(this,email,item.id)
         if(current==null){operationMessage("Offline","Copia non disponibile.");return}
@@ -1010,24 +1012,72 @@ class MainActivity : AppCompatActivity() {
             }
         }.start()
     }
-    private fun showOffline(){
+    private var editOfflineId:String?=null
+    private var editOfflineEmail:String?=null
+    private var editOfflineBase:String?=null
+    private val offlineEditPicker=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()){uri->
+        val id=editOfflineId;val email=editOfflineEmail;val base=editOfflineBase
+        editOfflineId=null;editOfflineEmail=null;editOfflineBase=null
+        if(uri!=null && id!=null && email!=null && base!=null && email==offlineAccount()){
+            val d=AlertDialog.Builder(this).setTitle("Modifica offline").setMessage("Salvataggio locale…").setCancelable(false).show()
+            operationBusy=true
+            Thread{
+                val result=runCatching{OfflineStore.stageEdit(this,email,id,base,uri);OfflineStore.schedule(this)}
+                runOnUiThread{
+                    operationBusy=false
+                    if(!isFinishing && !isDestroyed){
+                        d.dismiss()
+                        result.onSuccess{operationMessage("Modifica offline","Modifica conservata. Verrà caricata come versione separata alla prossima sincronizzazione.")}
+                            .onFailure{operationMessage("Modifica offline",it.message?:"Errore")}
+                    }
+                }
+            }.start()
+        }
+    }
+    private fun importOfflineEdit(item:OfflineStore.Saved){
+        val email=offlineAccount() ?: return
+        if(operationBusy || item.folder)return
+        if(OfflineStore.pending(this,email).any{it.id==item.id}){operationMessage("Modifica offline","Esiste già una modifica in attesa.");return}
+        editOfflineId=item.id;editOfflineEmail=email;editOfflineBase=item.modified
+        offlineEditPicker.launch(arrayOf(item.mime))
+    }
+    private fun showOffline(parent:String?=null){
         val email=offlineAccount()
         if(email==null){operationMessage("Offline","Nessun account collegato.");return}
-        val items=OfflineStore.list(this,email)
+        val all=OfflineStore.list(this,email)
+        val pending=OfflineStore.pending(this,email)
+        val ids=all.map{it.id}.toHashSet()
+        val items=all.filter{if(parent==null)it.parent !in ids else it.parent==parent}.sortedWith(compareBy<OfflineStore.Saved>{!it.folder}.thenBy{it.name.lowercase()})
+        val current=all.firstOrNull{it.id==parent}
         val p=col().apply{setPadding(dp(16),dp(8),dp(16),dp(16))}
         val scroll=ScrollView(this).apply{addView(p)}
-        val d=AlertDialog.Builder(this).setTitle("Disponibili offline").setView(scroll).setPositiveButton("Chiudi",null).create()
-        p.addView(txt(formatSize(items.sumOf{it.file.length()})+" di 1 GB · Copie di sola lettura",14f,false,muted))
-        if(items.isEmpty())p.addView(txt("Nessun file salvato offline.",16f))
+        val d=AlertDialog.Builder(this).setTitle(current?.name ?: "Disponibili offline").setView(scroll).setPositiveButton("Chiudi",null).create()
+        if(parent!=null)p.addView(button("‹ Cartella superiore"){d.dismiss();showOffline(current?.parent?.takeIf{it in ids})})
+        p.addView(txt(formatSize(all.sumOf{it.file.length()}+pending.sumOf{it.file.length()})+" di 1 GB · "+pending.size+" modifiche in attesa",14f,false,muted))
+        if(items.isEmpty())p.addView(txt("Nessun elemento in questa cartella.",16f))
         for(item in items){
+            val edit=pending.firstOrNull{it.id==item.id}
             p.addView(row().apply{
                 addView(col().apply{
-                    setPadding(0,dp(8),0,dp(8));addView(txt(item.name,16f,true));addView(txt(formatSize(item.file.length()),13f,false,muted))
-                    setOnClickListener{openSaved(item)}
+                    setPadding(0,dp(8),0,dp(8))
+                    addView(txt((if(item.folder)"📁 " else "")+item.name,16f,true))
+                    addView(txt(if(item.folder)all.count{it.parent==item.id}.toString()+" elementi" else formatSize(item.file.length())+(if(edit!=null)" · Modifica in attesa" else ""),13f,false,muted))
+                    setOnClickListener{if(item.folder){d.dismiss();showOffline(item.id)}else openSaved(item)}
                 },LinearLayout.LayoutParams(0,-2,1f))
-                addView(button("Rimuovi"){confirmOperation("Rimuovi copia offline","Eliminare solo la copia locale? Il file su Google Drive non verrà modificato."){
-                    if(offlineAccount()==email){OfflineStore.remove(this@MainActivity,email,item.id);OfflineStore.schedule(this@MainActivity);d.dismiss();showOffline()}
-                }})
+                addView(button("Altro"){
+                    val options=if(item.folder)listOf("Rimuovi cartella offline") else if(edit==null)listOf("Importa modifica","Rimuovi copia offline") else listOf("Annulla modifica in attesa","Rimuovi copia offline")
+                    AlertDialog.Builder(this@MainActivity).setTitle(item.name).setItems(options.toTypedArray()){_,i->
+                        when{
+                            !item.folder && i==0 && edit==null->{d.dismiss();importOfflineEdit(item)}
+                            !item.folder && i==0 && edit!=null->confirmOperation("Annulla modifica","Eliminare la modifica locale in attesa?"){
+                                runCatching{OfflineStore.discardEdit(this@MainActivity,email,item.id)}.onSuccess{d.dismiss();showOffline(parent)}.onFailure{operationMessage("Offline",it.message?:"Errore")}
+                            }
+                            else->confirmOperation("Rimuovi copia offline","Eliminare solo le copie locali selezionate? Gli originali su Drive non verranno modificati."){
+                                if(offlineAccount()==email)runCatching{OfflineStore.remove(this@MainActivity,email,item.id);OfflineStore.schedule(this@MainActivity)}.onSuccess{d.dismiss();showOffline(parent)}.onFailure{operationMessage("Offline",it.message?:"Errore")}
+                            }
+                        }
+                    }.setNegativeButton("Annulla",null).show()
+                })
             })
             p.addView(menuSeparator(),LinearLayout.LayoutParams(-1,dp(8)))
         }
@@ -1035,6 +1085,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun clearOffline(){
         val email=offlineAccount() ?: return
+        if(OfflineStore.pending(this,email).isNotEmpty()){operationMessage("Offline","Sono presenti modifiche in attesa. Sincronizzale o annullale prima di cancellare le copie.");return}
         confirmOperation("Cancella file offline","Rimuovere tutte le copie locali? I file originali su Google Drive non verranno modificati."){
             if(offlineAccount()==email){
                 OfflineStore.cancel(this);OfflineStore.clear(this,email)
@@ -1820,7 +1871,9 @@ class MainActivity : AppCompatActivity() {
         body.addView(sync)
         heading("Archiviazione locale")
         val local=group()
-        item(local,"File disponibili offline",offlineItems().size.toString()+" file · "+formatSize(offlineItems().sumOf{it.file.length()})+" / 1 GB"){showOffline()}
+        item(local,"File e cartelle offline",offlineItems().size.toString()+" elementi · "+formatSize(offlineItems().sumOf{it.file.length()})+" / 1 GB"){showOffline()}
+        line(local)
+        item(local,"Modifiche offline", (offlineAccount()?.let{OfflineStore.pending(this,it).size} ?: 0).toString()+" in attesa · versioni separate"){showOffline()}
         line(local)
         item(local,"Rimuovi copie offline","Non elimina gli originali su Google Drive"){clearOffline()}
         line(local)

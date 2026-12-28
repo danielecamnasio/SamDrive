@@ -1933,28 +1933,51 @@ class MainActivity : AppCompatActivity() {
     private var pullX=0f
     private var pullY=0f
     private var pullEligible=false
+    private var swipeEligible=false
+    private var gestureDownTime=0L
+    private fun insideHorizontalScroll(view:View?,rawX:Int,rawY:Int):Boolean{
+        if(view==null || view.visibility!=View.VISIBLE)return false
+        val bounds=android.graphics.Rect()
+        if(view is HorizontalScrollView && view.getGlobalVisibleRect(bounds) && bounds.contains(rawX,rawY))return true
+        if(view is android.view.ViewGroup)for(i in 0 until view.childCount)if(insideHorizontalScroll(view.getChildAt(i),rawX,rawY))return true
+        return false
+    }
     override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean{
         when(event.actionMasked){
             android.view.MotionEvent.ACTION_DOWN->{
-                pullX=event.x;pullY=event.y
+                pullX=event.x;pullY=event.y;gestureDownTime=event.eventTime
                 val view=refreshScroll
                 val bounds=android.graphics.Rect()
-                pullEligible=!settingsOpen && !selecting && !operationBusy && !filesLoading && accessToken!=null &&
-                    view!=null && view.scrollY==0 && view.getGlobalVisibleRect(bounds) &&
+                val inContent=view!=null && view.getGlobalVisibleRect(bounds) &&
                     bounds.contains(event.rawX.toInt(),event.rawY.toInt()) &&
                     event.rawY<bounds.bottom-dp(130)
+                pullEligible=!settingsOpen && !selecting && !operationBusy && !filesLoading && accessToken!=null &&
+                    inContent && view?.scrollY==0
+                // Swipe orizzontale tra sezioni principali: niente selezione,
+                // cartella aperta, ricerca, bordi (gesture di sistema) o
+                // aree che scorrono già in orizzontale (Recenti, breadcrumb).
+                swipeEligible=!settingsOpen && !selecting && !operationBusy &&
+                    folders.isEmpty() && !globalSearch && inContent &&
+                    event.rawX>bounds.left+dp(24) && event.rawX<bounds.right-dp(24) &&
+                    !insideHorizontalScroll(view,event.rawX.toInt(),event.rawY.toInt())
             }
-            android.view.MotionEvent.ACTION_POINTER_DOWN,android.view.MotionEvent.ACTION_CANCEL->pullEligible=false
+            android.view.MotionEvent.ACTION_POINTER_DOWN,android.view.MotionEvent.ACTION_CANCEL->{pullEligible=false;swipeEligible=false}
             android.view.MotionEvent.ACTION_UP->{
                 val dy=event.y-pullY
-                val dx=kotlin.math.abs(event.x-pullX)
-                val trigger=pullEligible && dy>dp(90) && dy>dx*1.6f && refreshScroll?.scrollY==0
-                pullEligible=false
-                if(trigger){
+                val dx=event.x-pullX
+                val adx=kotlin.math.abs(dx)
+                val ady=kotlin.math.abs(dy)
+                val quick=event.eventTime-gestureDownTime<600
+                val pullTrigger=pullEligible && dy>dp(90) && dy>adx*1.6f && refreshScroll?.scrollY==0
+                val target=tab+(if(dx<0)1 else -1)
+                val swipeTrigger=swipeEligible && quick && !selecting && adx>dp(90) && adx>ady*1.6f && target in tabs.indices
+                pullEligible=false;swipeEligible=false
+                if(pullTrigger || swipeTrigger){
                     val cancel=android.view.MotionEvent.obtain(event)
                     cancel.action=android.view.MotionEvent.ACTION_CANCEL
                     super.dispatchTouchEvent(cancel);cancel.recycle()
-                    refreshFromGesture();return true
+                    if(swipeTrigger)switch(target) else refreshFromGesture()
+                    return true
                 }
             }
         }

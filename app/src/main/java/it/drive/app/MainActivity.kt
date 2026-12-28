@@ -133,7 +133,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun confirmDisconnect(){
         AlertDialog.Builder(this).setTitle("Disconnetti account")
-            .setMessage("Vuoi scollegare l’account Nextcloud da SamDrive? Le copie offline locali verranno rimosse; i file sul server non verranno eliminati.")
+            .setMessage("Vuoi scollegare l’account Nextcloud da Drive? Le copie offline locali verranno rimosse; i file sul server non verranno eliminati.")
             .setPositiveButton("Disconnetti"){_,_->disconnectNextcloud()}
             .setNegativeButton("Annulla",null).show()
     }
@@ -654,7 +654,7 @@ class MainActivity : AppCompatActivity() {
             if(entry==null || email==null || accountLabel!=email){operationMessage("Download","Sessione non disponibile. Riprova.")}
             else runDriveOperation("Download",false,transfer=true){token->
                 val spec=downloadSpec(entry.name,entry.mime)
-                val temp=java.io.File.createTempFile("samdrive-download-",".tmp",cacheDir)
+                val temp=java.io.File.createTempFile("drive-download-",".tmp",cacheDir)
                 try{
                     temp.outputStream().use{out->downloadMedia(token,entry.id!!,spec,out)}
                     checkTransfer()
@@ -1231,7 +1231,7 @@ class MainActivity : AppCompatActivity() {
     private fun section(body:LinearLayout,s:String){body.addView(txt(s,20f,true).apply{setPadding(0,dp(22),0,dp(12))})}
     private fun panel()=col().apply{background=shape(card,24);setPadding(dp(16),dp(12),dp(16),dp(12))}
     private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Nextcloud").setMessage("Funzione non disponibile per questo elemento.").setPositiveButton("OK",null).show()}
-    override fun onCreate(state:Bundle?){super.onCreate(state);Thread{val cutoff=System.currentTimeMillis()-24*60*60*1000L;cacheDir.listFiles()?.filter{it.name.startsWith("samdrive-preview-") || it.name.startsWith("samdrive-download-") || it.name.startsWith("offline-stage-")}?.filter{it.lastModified()<cutoff}?.forEach{it.delete()};java.io.File(cacheDir,"offline-open").listFiles()?.filter{it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}}.start();tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;editOfflineId=state?.getString("offline_edit_id");editOfflineEmail=state?.getString("offline_edit_email");editOfflineBase=state?.getString("offline_edit_base");editNativeReplace=state?.getBoolean("offline_edit_native")?:false;prepareListing();restoreSession();render()}
+    override fun onCreate(state:Bundle?){super.onCreate(state);Thread{val cutoff=System.currentTimeMillis()-24*60*60*1000L;cacheDir.listFiles()?.filter{it.name.startsWith("drive-preview-") || it.name.startsWith("drive-download-") || it.name.startsWith("offline-stage-")}?.filter{it.lastModified()<cutoff}?.forEach{it.delete()};java.io.File(cacheDir,"offline-open").listFiles()?.filter{it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}}.start();tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;editOfflineId=state?.getString("offline_edit_id");editOfflineEmail=state?.getString("offline_edit_email");editOfflineBase=state?.getString("offline_edit_base");editNativeReplace=state?.getBoolean("offline_edit_native")?:false;prepareListing();restoreSession();render()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putString("offline_edit_id",editOfflineId);out.putString("offline_edit_email",editOfflineEmail);out.putString("offline_edit_base",editOfflineBase);out.putBoolean("offline_edit_native",editNativeReplace);super.onSaveInstanceState(out)}
     private fun switch(i:Int){selecting=false;selected.clear();tab=i;folders.clear();query="";globalSearch=false;loadRootFiles();render()}
     private fun fallbackIcon(e:Entry)=txt(when(e.kind){"folder"->"▰";"pdf"->"PDF";"sheet"->"▦";"video"->"▶";"audio"->"♪";"text"->"TXT";else->"▤"},if(e.kind=="pdf" || e.kind=="text")12f else 25f,true,Color.WHITE).apply{gravity=Gravity.CENTER;background=shape(when(e.kind){"folder"->0xffe6ac25.toInt();"pdf"->0xffe63243.toInt();"sheet"->0xff24985a.toInt();"video"->0xff7954b6.toInt();"audio"->0xffb45382.toInt();"text"->0xff6a7584.toInt();else->0xff3567ee.toInt()},9);layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
@@ -1476,7 +1476,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun previewFile(token:String,e:Entry,limit:Long):java.io.File{
         val conn=ncConnection(Nextcloud.davUrl(e.id!!))
-        val temp=java.io.File.createTempFile("samdrive-preview-",".tmp",cacheDir)
+        val temp=java.io.File.createTempFile("drive-preview-",".tmp",cacheDir)
         try{
             Nextcloud.check(conn)
             if(conn.contentLengthLong>limit)throw java.io.IOException("File troppo grande per l'anteprima interna.")
@@ -1792,7 +1792,7 @@ class MainActivity : AppCompatActivity() {
                 }.setNegativeButton("Annulla",null).show()
         }
         line(local)
-        item(local,"Riserva spazio dispositivo","Almeno 2 GB liberi · protezione automatica"){operationMessage("Riserva spazio","SamDrive controlla lo spazio libero prima e durante i salvataggi offline. Anche con il limite illimitato, la sincronizzazione si interrompe se lo spazio residuo scende sotto 2 GB.")}
+        item(local,"Riserva spazio dispositivo","Almeno 2 GB liberi · protezione automatica"){operationMessage("Riserva spazio","Drive controlla lo spazio libero prima e durante i salvataggi offline. Anche con il limite illimitato, la sincronizzazione si interrompe se lo spazio residuo scende sotto 2 GB.")}
         line(local)
         item(local,"File e cartelle offline",offlineItems().size.toString()+" elementi · "+formatSize(offlineUsed)+" / "+OfflineStore.limitLabel(this)){showOffline()}
         line(local)
@@ -1816,10 +1816,10 @@ class MainActivity : AppCompatActivity() {
         body.addView(local)
         heading("Informazioni")
         val info=group()
-        item(info,"Informazioni su SamDrive"){val version=packageManager.getPackageInfo(packageName,0);AlertDialog.Builder(this).setTitle("Nextcloud").setMessage("Versione "+version.versionName+" · Build "+version.longVersionCode).setPositiveButton("OK",null).show()}
+        item(info,"Informazioni su Drive"){val version=packageManager.getPackageInfo(packageName,0);AlertDialog.Builder(this).setTitle("Nextcloud").setMessage("Versione "+version.versionName+" · Build "+version.longVersionCode).setPositiveButton("OK",null).show()}
         line(info)
         item(info,"Privacy","Dati e autorizzazioni"){
-            operationMessage("Privacy","SamDrive si collega al server Nextcloud che indichi tu, con nome utente e password o password app, per visualizzare e gestire file, cartelle e condivisioni. Le credenziali, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app; usa una password app revocabile dal tuo Nextcloud. Le modifiche in attesa vengono sincronizzate con il server secondo le preferenze di rete; in caso di conflitto viene creata una copia separata. La scansione usa Google Play Services. Quando scegli un'app esterna, questa riceve solo il file o link condiviso. SamDrive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure scollegare l'account dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
+            operationMessage("Privacy","Drive si collega al server Nextcloud che indichi tu, con nome utente e password o password app, per visualizzare e gestire file, cartelle e condivisioni. Le credenziali, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app; usa una password app revocabile dal tuo Nextcloud. Le modifiche in attesa vengono sincronizzate con il server secondo le preferenze di rete; in caso di conflitto viene creata una copia separata. La scansione usa Google Play Services. Quando scegli un'app esterna, questa riceve solo il file o link condiviso. Drive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure scollegare l'account dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
         }
         body.addView(info)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)

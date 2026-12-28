@@ -36,7 +36,7 @@ internal object OfflineStore {
         SyncPolicy.remaining(limitBytes(c),usedBytes(c,email),replaced)
     private fun checkSpace(c:Context,stage:File,next:Long=0){
         if(!SyncPolicy.hasSpace(stage.parentFile?.usableSpace ?: 0L,next))
-            throw IOException("Spazio insufficiente: SamDrive mantiene almeno 2 GB liberi sul dispositivo.")
+            throw IOException("Spazio insufficiente: Drive mantiene almeno 2 GB liberi sul dispositivo.")
     }
     private fun checkQuota(c:Context,email:String,newBytes:Long,replaced:Long=0){
         if(newBytes>logicalRemaining(c,email,replaced))

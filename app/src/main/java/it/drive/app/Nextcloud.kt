@@ -133,7 +133,7 @@ internal object Nextcloud {
             readTimeout = 60000
             instanceFollowRedirects = false
             setRequestProperty("Authorization", c.basic)
-            setRequestProperty("User-Agent", "SamDrive Nextcloud")
+            setRequestProperty("User-Agent", "Drive Nextcloud")
         }
     }
 

@@ -1,7 +1,7 @@
 name: SamDrive personal APK
 on:
   push:
-    branches: [beta, main]
+    branches: [beta-google, beta-next, main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -129,7 +129,7 @@ jobs:
           mkdir -p app/build/reports/security
           "$AAPT" dump badging "$APK" | tee app/build/reports/security/apk-badging.txt
           grep -q "package: name='it.drive.app'" app/build/reports/security/apk-badging.txt
-          grep -q "versionName='1.0.1'" app/build/reports/security/apk-badging.txt
+          grep -q "versionName='1.1.0-next'" app/build/reports/security/apk-badging.txt
           grep -q "^sdkVersion:'31'" app/build/reports/security/apk-badging.txt
           grep -q "^targetSdkVersion:'35'" app/build/reports/security/apk-badging.txt
           grep -q "versionCode='${GITHUB_RUN_NUMBER}'" app/build/reports/security/apk-badging.txt

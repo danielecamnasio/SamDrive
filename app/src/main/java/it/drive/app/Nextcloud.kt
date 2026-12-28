@@ -128,7 +128,9 @@ internal object Nextcloud {
     fun connection(url: String, method: String = "GET"): HttpURLConnection {
         val c = cfg()
         return (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
+            val standard = method in listOf("GET","POST","PUT","DELETE","HEAD","OPTIONS","TRACE","PATCH")
+            requestMethod = if (standard) method else "POST"
+            if (!standard) setRequestProperty("X-HTTP-Method-Override", method)
             connectTimeout = 20000
             readTimeout = 60000
             instanceFollowRedirects = false

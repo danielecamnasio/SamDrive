@@ -100,7 +100,17 @@ class MainActivity : AppCompatActivity() {
         val body=col().apply{
             setPadding(dp(20),dp(8),dp(20),dp(12))
             addView(txt("Collega il tuo server Nextcloud. Consigliata una password app creata nelle impostazioni Nextcloud.",14f,false,muted))
-            addView(server);addView(user);addView(password)
+            addView(server);addView(user)
+            val passRow=row()
+            passRow.addView(password,LinearLayout.LayoutParams(0,-2,1f))
+            passRow.addView(txt("👁",20f).apply{setPadding(dp(12),dp(8),dp(4),dp(8));contentDescription="Mostra password"
+                setOnClickListener{
+                    val shown=password.inputType and android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD==0
+                    password.inputType=android.text.InputType.TYPE_CLASS_TEXT or
+                        if(shown)android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD else android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    password.setSelection(password.text?.length?:0)
+                }})
+            addView(passRow)
         }
         val d=AlertDialog.Builder(this).setTitle("Account Nextcloud").setView(body)
             .setNegativeButton("Annulla",null).setPositiveButton("Collega",null).show()

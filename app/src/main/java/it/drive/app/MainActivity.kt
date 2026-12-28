@@ -1223,7 +1223,7 @@ class MainActivity : AppCompatActivity() {
     private val ink get()=if(dark) 0xffffffff.toInt() else 0xff111114.toInt()
     private val muted get()=if(dark) 0xffa7a7ad.toInt() else 0xff6e6e73.toInt()
     private val bg get()=if(dark) 0xff000000.toInt() else 0xfff4f4f6.toInt()
-    private val card get()=if(dark) 0xff1e1e20.toInt() else 0xffffffff.toInt()
+    private val card get()=if(dark) 0xff171719.toInt() else 0xffffffff.toInt()
     private val accent get()=if(dark) 0xffbd98f4.toInt() else 0xffa574eb.toInt()
     data class Entry(val name:String,val detail:String,val kind:String,val modified:Long?=null,val id:String?=null,val size:Long?=null,val web:String="",val thumbnail:String="",val mime:String="",val starred:Boolean=false,val resourceKey:String="")
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
@@ -2020,7 +2020,7 @@ class MainActivity : AppCompatActivity() {
         if(tab==0){
             section(body,"Recenti")
             if(accountLabel!=null || offlineAccount()!=null){if(realEntries.isEmpty())realFiles(body)else{listingStatus(body);val h=HorizontalScrollView(this);val r=row();realEntries.forEach{e->r.addView(entry(e,true).apply{background=shape(card,20)},LinearLayout.LayoutParams(dp(150),-2).apply{setMargins(0,0,dp(8),0)})};h.addView(r);body.addView(h)}}else empty(body)
-            section(body,"Accesso rapido");val quick=row();val quickColors=listOf(0xfff2b25c.toInt(),0xfff06a8a.toInt(),0xff9a8cff.toInt(),0xff4fd1b5.toInt());listOf("I miei file","Speciali","Condivisi","Cestino").forEachIndexed{i,s->quick.addView(col().apply{gravity=Gravity.CENTER;background=shape(card,22);setPadding(0,dp(14),0,dp(12));addView(navIcon(listOf(R.drawable.ic_nav_folder,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_trash)[i],quickColors[i]).apply{background=shape(if(dark)0xff4a3f35.toInt() else 0xfff3e9dd.toInt(),28);setPadding(dp(13),dp(13),dp(13),dp(13))},LinearLayout.LayoutParams(dp(56),dp(56)));addView(txt(s,13f,true).apply{gravity=Gravity.CENTER;setPadding(0,dp(8),0,0)});setOnClickListener{when(i){0->switch(3);1->switch(1);2->switch(2);else->switch(4)}}},LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(3),0,dp(3),0)})};body.addView(quick)
+            section(body,"Accesso rapido");val quick=row();val quickColors=listOf(0xfff2b25c.toInt(),0xfff06a8a.toInt(),0xff9a8cff.toInt(),0xff4fd1b5.toInt());listOf("I miei file","Speciali","Condivisi","Cestino").forEachIndexed{i,s->quick.addView(col().apply{gravity=Gravity.CENTER;background=shape(card,22);setPadding(0,dp(14),0,dp(12));addView(navIcon(listOf(R.drawable.ic_nav_folder,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_trash)[i],quickColors[i]).apply{background=shape(if(dark)0xff524437.toInt() else 0xfff3e9dd.toInt(),28);setPadding(dp(13),dp(13),dp(13),dp(13))},LinearLayout.LayoutParams(dp(56),dp(56)));addView(txt(s,13f,true).apply{gravity=Gravity.CENTER;setPadding(0,dp(8),0,0)});setOnClickListener{when(i){0->switch(3);1->switch(1);2->switch(2);else->switch(4)}}},LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(3),0,dp(3),0)})};body.addView(quick)
             section(body,"Archiviazione");val p=panel();p.addView(txt(quotaText,15f,true));p.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=quotaPercent;progressTintList=android.content.res.ColorStateList.valueOf(accent)});body.addView(p)
         }else{
             val controls=row()
@@ -2048,7 +2048,7 @@ class MainActivity : AppCompatActivity() {
         if(selecting){root.addView(selectionBar(),FrameLayout.LayoutParams(-1,dp(64),Gravity.BOTTOM).apply{setMargins(dp(24),0,dp(24),dp(16))})}else run {
             val search=row().apply{
                 gravity=Gravity.CENTER_VERTICAL
-                background=shape(if(dark)0xf22e2e2e.toInt() else 0xf2e8e8e8.toInt(),36)
+                background=shape(if(dark)0xf2313131.toInt() else 0xf2e8e8e8.toInt(),36)
                 setPadding(dp(24),0,dp(14),0)
                 elevation=dp(2).toFloat()
 

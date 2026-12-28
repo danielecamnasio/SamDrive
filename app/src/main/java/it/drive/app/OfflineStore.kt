@@ -15,10 +15,6 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import com.google.android.gms.auth.api.identity.AuthorizationRequest
-import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.Scope
-
 internal object OfflineStore {
     private const val JOB=360
     private const val GB=SyncPolicy.GB
@@ -44,7 +40,7 @@ internal object OfflineStore {
     }
     private fun checkQuota(c:Context,email:String,newBytes:Long,replaced:Long=0){
         if(newBytes>logicalRemaining(c,email,replaced))
-            throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni Drive.")
+            throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni Nextcloud.")
     }
     private fun commitStage(c:Context,stage:File,dest:File){
         checkSpace(c,stage)
@@ -106,33 +102,30 @@ internal object OfflineStore {
         scheduler.schedule(job)
     }
     fun cancel(c:Context){c.getSystemService(JobScheduler::class.java).cancel(JOB)}
-    private fun connection(token:String,path:String,upload:Boolean=false):HttpURLConnection{
-        return (URL((if(upload)"https://www.googleapis.com/upload/drive/v3/" else "https://www.googleapis.com/drive/v3/")+path).openConnection() as HttpURLConnection).apply{
-            connectTimeout=15000;readTimeout=45000;instanceFollowRedirects=false
-            setRequestProperty("Authorization","Bearer $token")
-        }
-    }
-    private class DriveHttpError(val code:Int):IOException("Google Drive: HTTP "+code)
+    private class DriveHttpError(val code:Int):IOException("Nextcloud: HTTP "+code)
     private fun info(token:String,id:String):JSONObject{
-        val conn=connection(token,"files/"+Uri.encode(id)+"?fields=id,name,mimeType,modifiedTime,version,trashed,parents,headRevisionId,md5Checksum,appProperties,capabilities(canEdit)&supportsAllDrives=true")
-        try{
-            if(conn.responseCode!=200)throw DriveHttpError(conn.responseCode)
-            return JSONObject(conn.inputStream.bufferedReader().use{it.readText()}).apply{conn.getHeaderField("ETag")?.let{put("_etag",it)}}
-        }finally{conn.disconnect()}
+        val item=try{Nextcloud.propfind(id,0).firstOrNull()}
+            catch(e:IOException){
+                if(e.message?.contains("non disponibile")==true)throw DriveHttpError(404)
+                throw e
+            } ?: throw DriveHttpError(404)
+        return JSONObject()
+            .put("id",item.path)
+            .put("name",item.name)
+            .put("mimeType",item.mime)
+            .put("modifiedTime",item.modified?.toString().orEmpty())
+            .put("version",item.etag.ifBlank{item.modified?.toString().orEmpty()})
+            .put("trashed",false)
+            .put("parents",org.json.JSONArray().put(item.path.substringBeforeLast('/',"")))
+            .put("headRevisionId",item.etag)
+            .put("md5Checksum","")
+            .put("size",item.size ?: -1L)
+            .put("capabilities",JSONObject().put("canEdit",true))
     }
-    private fun format(name:String,mime:String):Triple<String,String,Boolean>{
-        val pair=when(mime){
-            "application/vnd.google-apps.document"->"application/vnd.openxmlformats-officedocument.wordprocessingml.document" to ".docx"
-            "application/vnd.google-apps.spreadsheet"->"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" to ".xlsx"
-            "application/vnd.google-apps.presentation"->"application/vnd.openxmlformats-officedocument.presentationml.presentation" to ".pptx"
-            "application/vnd.google-apps.drawing"->"application/pdf" to ".pdf"
-            else->null
-        }
-        if(pair!=null)return Triple(if(name.endsWith(pair.second,true))name else name+pair.second,pair.first,true)
-        if(mime.startsWith("application/vnd.google-apps."))throw IOException("Formato non disponibile offline: $name")
-        return Triple(name,mime.ifBlank{"application/octet-stream"},false)
-    }
+    private fun format(name:String,mime:String):Triple<String,String,Boolean> =
+        Triple(name,mime.ifBlank{"application/octet-stream"},false)
     fun save(c:Context,email:String,id:String,token:String,existingOnly:Boolean=false,cancelled:()->Boolean={false},parent:String?=null):Boolean=synchronized(storageLock){
+        Nextcloud.load(c)
         saveInternal(c,email,id,token,existingOnly,cancelled,parent)
     }
     private fun saveInternal(c:Context,email:String,id:String,token:String,existingOnly:Boolean,cancelled:()->Boolean,parent:String?):Boolean{
@@ -143,14 +136,14 @@ internal object OfflineStore {
         val j=info(token,id)
         if(j.optBoolean("trashed"))throw IOException("Il file si trova nel cestino.")
         val version=j.optString("version").ifBlank{j.optString("modifiedTime")}
-        val folder=j.getString("mimeType")=="application/vnd.google-apps.folder"
+        val folder=j.getString("mimeType")=="httpd/unix-directory"
         val spec=if(folder)Triple(j.getString("name"),j.getString("mimeType"),false) else format(j.getString("name"),j.getString("mimeType"))
         val localParent=parent ?: previous?.parent.orEmpty()
         if(previous!=null && previous.modified==version && previous.name==spec.first && previous.mime==spec.second && previous.parent==localParent && previous.sourceMime==j.getString("mimeType"))return false
         val staging=File.createTempFile("offline-stage-",".tmp",c.cacheDir)
         try{
             if(!folder){
-            val conn=connection(token,"files/"+Uri.encode(id)+(if(spec.third)"/export?mimeType="+Uri.encode(spec.second) else "?alt=media&supportsAllDrives=true"))
+            val conn=Nextcloud.connection(Nextcloud.davUrl(id))
             try{
                 if(conn.responseCode!=200)throw IOException("Download: HTTP "+conn.responseCode)
                 val replaced=previous?.file?.length() ?: 0L
@@ -160,7 +153,7 @@ internal object OfflineStore {
                 conn.inputStream.use{input->staging.outputStream().use{out->
                     val bytes=ByteArray(65536);var count=0L
                     while(true){guard();val n=input.read(bytes);if(n<0)break;count+=n
-                        if(count>available)throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni Drive.")
+                        if(count>available)throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni Nextcloud.")
                         checkSpace(c,staging,n.toLong());out.write(bytes,0,n)
                     }
                 }}
@@ -168,8 +161,6 @@ internal object OfflineStore {
                 guard()
                 val verified=info(token,id)
                 if(!SyncPolicy.unchanged(version,versionOf(verified),verified.optBoolean("trashed")))throw IOException("File modificato durante il download: riprova la sincronizzazione.")
-                val expected=verified.optString("md5Checksum")
-                if(!spec.third && expected.isNotBlank() && !expected.equals(checksum(staging),true))throw IOException("Controllo integrità file non riuscito.")
             }
             synchronized(lock){
                 guard()
@@ -191,22 +182,8 @@ internal object OfflineStore {
             return true
         }finally{staging.delete()}
     }
-    private fun childIds(token:String,parent:String):List<String>{
-        val result=mutableListOf<String>()
-        var page=""
-        do{
-            val q="'"+parent.replace("\\","\\\\").replace("'","\\'")+"' in parents and trashed = false"
-            val conn=connection(token,"files?q="+Uri.encode(q)+"&fields=nextPageToken,files(id)&pageSize=1000"+(if(page.isBlank())"" else "&pageToken="+Uri.encode(page)))
-            try{
-                if(conn.responseCode!=200)throw IOException("Elenco cartella: HTTP "+conn.responseCode)
-                val j=JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
-                val items=j.getJSONArray("files")
-                for(i in 0 until items.length())result.add(items.getJSONObject(i).getString("id"))
-                page=j.optString("nextPageToken")
-            }finally{conn.disconnect()}
-        }while(page.isNotBlank())
-        return result
-    }
+    private fun childIds(token:String,parent:String):List<String> =
+        Nextcloud.listChildren(parent).map{it.path}
     fun saveTree(c:Context,email:String,id:String,token:String,cancelled:()->Boolean={false},parent:String?=null,visited:MutableSet<String> = hashSetOf(),existingOnly:Boolean=false):Int{
         if(cancelled() || account(c)!=email || !allowed(c))throw IOException("Sincronizzazione sospesa.")
         if(!visited.add(id))return 0
@@ -255,7 +232,7 @@ internal object OfflineStore {
             val input=c.contentResolver.openInputStream(uri) ?: throw IOException("Impossibile leggere il file modificato.")
             input.use{source->stage.outputStream().use{out->
                 var size=0L;val bytes=ByteArray(65536)
-                while(true){if(account(c)!=email)throw IOException("Account cambiato.");val n=source.read(bytes);if(n<0)break;size+=n;if(size>available)throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni Drive.");checkSpace(c,stage,n.toLong());out.write(bytes,0,n)}
+                while(true){if(account(c)!=email)throw IOException("Account cambiato.");val n=source.read(bytes);if(n<0)break;size+=n;if(size>available)throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni Nextcloud.");checkSpace(c,stage,n.toLong());out.write(bytes,0,n)}
             }}
             synchronized(lock){
                 if(account(c)!=email || get(c,email,id)==null)throw IOException("Account o copia non disponibili.")
@@ -289,81 +266,37 @@ internal object OfflineStore {
         }
         return digest.digest().joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
     }
-    private fun pinRevision(token:String,id:String,revision:String):Boolean{
-        val conn=connection(token,"files/"+Uri.encode(id)+"/revisions/"+Uri.encode(revision))
-        try{
-            conn.requestMethod="PATCH";conn.doOutput=true
-            conn.setRequestProperty("Content-Type","application/json; charset=UTF-8")
-            conn.outputStream.use{it.write("{\"keepForever\":true}".toByteArray(Charsets.UTF_8))}
-            val code=conn.responseCode
-            if(code==403 || code==404 || code==400)return false
-            if(code !in 200..299)throw IOException("Protezione revisione: HTTP $code")
-            return true
-        }finally{conn.disconnect()}
-    }
     private fun nativeExportMime(mime:String)=SyncPolicy.nativeExportMime(mime)
     private fun safeMediaMime(mime:String)=SyncPolicy.validMime(mime)
-    private fun backupNative(token:String,p:Pending,remote:JSONObject):Boolean{
-        val q="trashed = false and appProperties has { key='samdriveNativeBackup' and value='"+p.operation+"' }"
-        val search=connection(token,"files?q="+Uri.encode(q)+"&fields=files(id,mimeType),nextPageToken&pageSize=10")
-        try{
-            if(search.responseCode!=200)throw IOException("Verifica copia di sicurezza: HTTP "+search.responseCode)
-            val files=JSONObject(search.inputStream.bufferedReader().use{it.readText()}).getJSONArray("files")
-            for(i in 0 until files.length())if(files.getJSONObject(i).optString("mimeType")==remote.optString("mimeType"))return true
-        }finally{search.disconnect()}
-        val body=JSONObject().put("name",remote.optString("name",p.name)+" (backup SamDrive "+p.operation.take(8)+")")
-            .put("parents",org.json.JSONArray().put("root"))
-            .put("appProperties",JSONObject().put("samdriveNativeBackup",p.operation))
-        val conn=connection(token,"files/"+Uri.encode(p.id)+"/copy?supportsAllDrives=true&fields=id,mimeType")
-        try{
-            conn.requestMethod="POST";conn.doOutput=true;conn.setRequestProperty("Content-Type","application/json; charset=UTF-8")
-            conn.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
-            val code=conn.responseCode
-            if(code==403 || code==404 || code==400)return false
-            if(code !in 200..299)throw IOException("Copia di sicurezza: HTTP $code")
-            val result=JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
-            return result.optString("id").isNotBlank() && result.optString("id")!=p.id && result.optString("mimeType")==remote.optString("mimeType")
-        }finally{conn.disconnect()}
-    }
     private fun updateOriginal(token:String,p:Pending,remote:JSONObject,guard:()->Unit):Boolean{
         val mime=remote.optString("mimeType")
-        val native=mime.startsWith("application/vnd.google-apps.")
-        if(!SyncPolicy.mayReplace(p.base,versionOf(remote),remote.optBoolean("trashed"),remote.optJSONObject("capabilities")?.optBoolean("canEdit")==true,mime,p.mime,p.nativeReplace))return false
-        val head=remote.optString("headRevisionId")
+        if(!SyncPolicy.mayReplace(p.base,versionOf(remote),remote.optBoolean("trashed"),
+                remote.optJSONObject("capabilities")?.optBoolean("canEdit")==true,mime,p.mime,false))return false
         guard()
-        if(native){
-            if(!backupNative(token,p,remote))return false
-        }else{
-            if(head.isBlank() || !pinRevision(token,p.id,head))return false
-        }
         val latest=info(token,p.id)
-        if(latest.optBoolean("trashed") || versionOf(latest)!=p.base || latest.optString("mimeType")!=mime ||
-            (!native && latest.optString("headRevisionId")!=head) ||
-            latest.optJSONObject("capabilities")?.optBoolean("canEdit")!=true)return false
+        if(latest.optBoolean("trashed") || versionOf(latest)!=p.base ||
+            latest.optString("mimeType")!=mime)return false
         guard()
-        val boundary="samdrive_"+java.util.UUID.randomUUID().toString()
-        val metadata=JSONObject().put("appProperties",JSONObject().put("samdriveOfflineEdit",p.operation)).apply{if(native)put("mimeType",mime)}
-        val prefix=("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$metadata\r\n--$boundary\r\nContent-Type: "+p.mime+"\r\n\r\n").toByteArray(Charsets.UTF_8)
-        val tail="\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
-        val conn=connection(token,"files/"+Uri.encode(p.id)+"?uploadType=multipart&supportsAllDrives=true&fields=id,mimeType,version,md5Checksum,appProperties",true)
+        val conn=Nextcloud.connection(Nextcloud.davUrl(p.id),"PUT")
         try{
-            conn.requestMethod="PATCH";conn.doOutput=true
-            conn.setRequestProperty("Content-Type","multipart/related; boundary=$boundary")
-            latest.optString("_etag").takeIf{it.isNotBlank() && !it.startsWith("W/")}?.let{conn.setRequestProperty("If-Match",it)}
-            conn.setFixedLengthStreamingMode(prefix.size.toLong()+p.file.length()+tail.size)
+            conn.doOutput=true
+            conn.setRequestProperty("Content-Type",p.mime)
+            latest.optString("headRevisionId").takeIf{it.isNotBlank()}
+                ?.let{conn.setRequestProperty("If-Match","\""+it+"\"")}
+            conn.setFixedLengthStreamingMode(p.file.length())
             p.file.inputStream().use{source->conn.outputStream.use{out->
-                out.write(prefix);val bytes=ByteArray(65536)
+                val bytes=ByteArray(65536)
                 while(true){guard();val n=source.read(bytes);if(n<0)break;out.write(bytes,0,n)}
-                out.write(tail)
             }}
             val code=conn.responseCode
             if(code==400 || code==409 || code==412 || code==403 || code==404)return false
             if(code !in 200..299)throw IOException("Aggiornamento originale: HTTP $code")
-            val result=JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
-            if(result.optString("id")!=p.id || result.optJSONObject("appProperties")?.optString("samdriveOfflineEdit")!=p.operation ||
-                (if(native)result.optString("mimeType")!=mime else !result.optString("md5Checksum").equals(checksum(p.file),true)))throw IOException("Aggiornamento da verificare alla prossima sincronizzazione.")
-            return true
+            runCatching{conn.inputStream.use{it.readBytes()}}
         }finally{conn.disconnect()}
+        val verified=info(token,p.id)
+        if(verified.optLong("size",-1L)!=p.file.length())
+            throw IOException("Aggiornamento da verificare alla prossima sincronizzazione.")
+        return true
     }
     private fun completeEdit(d:File,p:Pending){
         synchronized(lock){
@@ -380,60 +313,48 @@ internal object OfflineStore {
         if(p.operation!=initial.operation)return@synchronized false
         val remote=try{info(token,p.id)}catch(e:DriveHttpError){if(e.code==404)null else throw e}
         val conflict=remote==null || !SyncPolicy.unchanged(p.base,versionOf(remote),remote.optBoolean("trashed"))
-        if(p.target.isBlank() && remote!=null){
-            // A previous upload may have succeeded before the connection dropped.
-            if(remote.optJSONObject("appProperties")?.optString("samdriveOfflineEdit")==p.operation &&
-                (if(p.nativeReplace && nativeExportMime(remote.optString("mimeType"))==p.mime)true else remote.optString("md5Checksum").equals(checksum(p.file),true)) && !remote.optBoolean("trashed")){
-                completeEdit(d,p);return@synchronized true
-            }
-            if(!conflict && updateOriginal(token,p,remote,::guard)){
-                completeEdit(d,p);return@synchronized true
-            }
+        if(p.target.isBlank() && remote!=null && !conflict && updateOriginal(token,p,remote,::guard)){
+            completeEdit(d,p);return@synchronized true
         }
+        if(!safeMediaMime(p.mime))throw IOException("Formato file non valido.")
         if(p.target.isBlank()){
-            val conn=connection(token,"files/generateIds?count=1&space=drive&type=files")
-            val generated=try{
-                if(conn.responseCode!=200)throw IOException("Impossibile preparare la copia: HTTP "+conn.responseCode)
-                JSONObject(conn.inputStream.bufferedReader().use{it.readText()}).getJSONArray("ids").getString(0)
-            }finally{conn.disconnect()}
+            val suffix=(if(conflict)" (conflitto offline " else " (modifica offline ")+p.operation.take(8)+")"
+            val dot=p.name.lastIndexOf('.').takeIf{it>0} ?: -1
+            val name=if(dot>0)p.name.substring(0,dot)+suffix+p.name.substring(dot) else p.name+suffix
             synchronized(lock){
                 guard()
                 if(readPending(d)?.operation!=p.operation)throw IOException("Modifica non disponibile.")
-                p=p.copy(target=generated);writePending(d,p)
+                p=p.copy(target=name);writePending(d,p)
             }
         }
-        if(!safeMediaMime(p.mime))throw IOException("Formato file non valido.")
-        val suffix=if(conflict)" (conflitto offline)" else " (modifica offline)"
-        val dot=p.name.lastIndexOf('.').takeIf{it>0} ?: -1
-        val name=if(dot>0)p.name.substring(0,dot)+suffix+p.name.substring(dot) else p.name+suffix
-        val json=JSONObject().put("id",p.target).put("name",name).put("mimeType",p.mime).put("appProperties",JSONObject().put("samdriveOfflineEdit",p.operation))
-        // Preserve the original and publish into My Drive; no inherited sharing changes.
-        val boundary="samdrive_"+java.util.UUID.randomUUID().toString()
-        val prefix=("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$json\r\n--$boundary\r\nContent-Type: "+p.mime+"\r\n\r\n").toByteArray(Charsets.UTF_8)
-        val tail="\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
-        val conn=connection(token,"files?uploadType=multipart&fields=id",true)
+        // A previous upload may have succeeded before the connection dropped:
+        // the conflict-copy name embeds the operation id, so size match is enough.
+        val existing=runCatching{info(token,p.target)}.getOrNull()
+        if(existing!=null && existing.optLong("size",-1L)==p.file.length()){
+            completeEdit(d,p);return@synchronized true
+        }
+        val conn=Nextcloud.connection(Nextcloud.davUrl(p.target),"PUT")
         try{
-            conn.requestMethod="POST";conn.doOutput=true;conn.setRequestProperty("Content-Type","multipart/related; boundary=$boundary")
-            conn.setFixedLengthStreamingMode(prefix.size.toLong()+p.file.length()+tail.size)
+            conn.doOutput=true
+            conn.setRequestProperty("Content-Type",p.mime)
+            conn.setRequestProperty("If-None-Match","*")
+            conn.setFixedLengthStreamingMode(p.file.length())
             p.file.inputStream().use{source->conn.outputStream.use{out->
-                out.write(prefix);val bytes=ByteArray(65536)
+                val bytes=ByteArray(65536)
                 while(true){guard();val n=source.read(bytes);if(n<0)break;out.write(bytes,0,n)}
-                out.write(tail)
             }}
             val code=conn.responseCode
-            if(code==409){
-                val verify=connection(token,"files/"+Uri.encode(p.target)+"?fields=appProperties,trashed")
-                try{
-                    if(verify.responseCode!=200)throw IOException("Impossibile verificare il caricamento precedente.")
-                    val j=JSONObject(verify.inputStream.bufferedReader().use{it.readText()})
-                    if(j.optBoolean("trashed") || j.optJSONObject("appProperties")?.optString("samdriveOfflineEdit")!=p.operation)throw IOException("Conflitto identificativo.")
-                }finally{verify.disconnect()}
+            if(code==412){
+                val verify=info(token,p.target)
+                if(verify.optLong("size",-1L)!=p.file.length())throw IOException("Conflitto identificativo.")
             }else if(code !in 200..299)throw IOException("Caricamento modifica: HTTP $code")
+            runCatching{conn.inputStream.use{it.readBytes()}}
         }finally{conn.disconnect()}
         completeEdit(d,p)
         true
     }
     fun sync(c:Context,email:String,token:String,cancelled:()->Boolean={false}):Pair<Int,Int>{
+        Nextcloud.load(c)
         var updated=0;var failed=0
         for(edit in pending(c,email)){
             if(cancelled() || !allowed(c) || account(c)!=email)break
@@ -457,22 +378,15 @@ class OfflineSyncService:JobService(){
     @Volatile private var generation=0
     override fun onStartJob(params:JobParameters):Boolean{
         val email=OfflineStore.account(this) ?: return false
+        val cfg=Nextcloud.load(this) ?: return false
         if(!getSharedPreferences("drive_settings",MODE_PRIVATE).getBoolean("offline_auto",true) || !OfflineStore.allowed(this) || (OfflineStore.list(this,email).isEmpty() && OfflineStore.pending(this,email).isEmpty()))return false
         val gen=++generation
-        val request=AuthorizationRequest.builder().setAccount(android.accounts.Account(email,"com.google"))
-            .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive"))).build()
-        Identity.getAuthorizationClient(applicationContext).authorize(request)
-            .addOnSuccessListener{result->
-                if(gen==generation){
-                    val token=result.accessToken
-                    if(result.hasResolution() || token.isNullOrBlank()){jobFinished(params,false)}
-                    else Thread{
-                        runCatching{OfflineStore.sync(this,email,token){gen!=generation || !getSharedPreferences("drive_settings",MODE_PRIVATE).getBoolean("offline_auto",true)}}
-                        android.os.Handler(mainLooper).post{if(gen==generation)jobFinished(params,false)}
-                    }.start()
-                }
-            }.addOnFailureListener{if(gen==generation)jobFinished(params,false)}
+        Thread{
+            runCatching{OfflineStore.sync(this,email,cfg.basic){gen!=generation || !getSharedPreferences("drive_settings",MODE_PRIVATE).getBoolean("offline_auto",true)}}
+            android.os.Handler(mainLooper).post{if(gen==generation)jobFinished(params,false)}
+        }.start()
         return true
     }
     override fun onStopJob(params:JobParameters):Boolean{generation++;return true}
+
 }

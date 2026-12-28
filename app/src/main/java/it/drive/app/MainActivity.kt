@@ -22,87 +22,22 @@ class MainActivity : AppCompatActivity() {
     private var accountLabel:String?=null
     private var connecting=false
     private var restoringSession=false
-    private var tokenCheckedAt=0L
-    private var retryUnauthorized=false
-    private val refreshHandler=android.os.Handler(android.os.Looper.getMainLooper())
-    private val refreshTask=Runnable { refreshSessionIfNeeded() }
-    private fun scheduleRefresh(delay:Long=45*60*1000L){
-        refreshHandler.removeCallbacks(refreshTask)
-        refreshHandler.postDelayed(refreshTask,delay)
-    }
-    private fun refreshSessionIfNeeded(){
-        if(connecting || isFinishing || isDestroyed)return
-        if(operationBusy){scheduleRefresh(15000L);return}
-        val email=sessionPrefs.getString("account_email",null) ?: return
-        if(accessToken!=null && android.os.SystemClock.elapsedRealtime()-tokenCheckedAt<45*60*1000L){
-            scheduleRefresh((45*60*1000L-(android.os.SystemClock.elapsedRealtime()-tokenCheckedAt)).coerceAtLeast(1000L))
-            return
-        }
-        restoringSession=true
-        retryUnauthorized=false
-        connectGoogle(email)
-    }
+    private val sessionPrefs by lazy { getSharedPreferences("drive_session",MODE_PRIVATE) }
     override fun onResume(){
         super.onResume()
-        refreshSessionIfNeeded()
-    }
-    override fun onPause(){
-        refreshHandler.removeCallbacks(refreshTask)
-        super.onPause()
+        if(accessToken==null && !connecting && Nextcloud.load(this)!=null)restoreSession()
     }
     override fun onDestroy(){
-        refreshHandler.removeCallbacks(refreshTask)
         loadGeneration++
         imagePool.shutdownNow();thumbnailPool.shutdownNow();thumbnails.evictAll();thumbnailWaiters.clear()
         transferState?.let{state->state.cancelled=true;state.connection?.let{conn->Thread{runCatching{conn.disconnect()}}.start()}}
         super.onDestroy()
     }
-    private class UnauthorizedToken:java.io.IOException()
-    private fun retryExpiredToken(token:String){
-        if(retryUnauthorized){connectionError("Sessione Google scaduta. Ricollega l’account.");return}
-        retryUnauthorized=true
-        accessToken=null
-        accountLabel=null
-        val email=sessionPrefs.getString("account_email",null)
-        val request=com.google.android.gms.auth.api.identity.ClearTokenRequest.builder().setToken(token).build()
-        authorization.clearToken(request).addOnSuccessListener(this){
-            connecting=false
-            connectGoogle(email)
-        }.addOnFailureListener(this){connectionError(authorizationError(it))}
-    }
-    private val sessionPrefs by lazy { getSharedPreferences("drive_session",MODE_PRIVATE) }
     private fun restoreSession(){
-        val email=sessionPrefs.getString("account_email",null) ?: return
+        val cfg=Nextcloud.load(this) ?: return
         if(connecting || accessToken!=null)return
         restoringSession=true
-        connectGoogle(email)
-    }
-    private val authorization by lazy { com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this) }
-    private fun authorizationError(e:Exception):String {
-        val status=(e as? com.google.android.gms.common.api.ApiException)?.statusCode
-        return if(status!=null) "Autorizzazione Google non riuscita (codice $status: "+com.google.android.gms.common.api.CommonStatusCodes.getStatusCodeString(status)+")." else "Autorizzazione Google non riuscita ("+e.javaClass.simpleName+")."
-    }
-    private val authorizationLauncher=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()){ result ->
-        if(result.data!=null){
-            try { acceptAuthorization(authorization.getAuthorizationResultFromIntent(result.data)) }
-            catch(e:Exception){ connectionError(authorizationError(e)+" Esito Android: "+result.resultCode) }
-        }else connectionError("Google non ha restituito dati di autorizzazione. Esito Android: "+result.resultCode+". Verifica che l’account sia incluso negli utenti di test OAuth.")
-    }
-    private fun connectGoogle(email:String?=sessionPrefs.getString("account_email",null)){
-        if(connecting)return
-        connecting=true
-        val request=com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(com.google.android.gms.common.api.Scope("https://www.googleapis.com/auth/drive")))
-            .apply { if(!email.isNullOrBlank()) setAccount(android.accounts.Account(email,"com.google")) }
-            .build()
-        authorization.authorize(request).addOnSuccessListener(this){ result ->
-            if(result.hasResolution()){
-                if(restoringSession){connectionError("Accedi nuovamente a Google Drive.");return@addOnSuccessListener}
-                val pending=result.pendingIntent
-                if(pending!=null) authorizationLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(pending.intentSender).build())
-                else connectionError("Autorizzazione Google non disponibile.")
-            }else acceptAuthorization(result)
-        }.addOnFailureListener(this){connectionError(authorizationError(it))}
+        connectNextcloud(cfg)
     }
     private fun connectionError(message:String){
         connecting=false
@@ -110,99 +45,113 @@ class MainActivity : AppCompatActivity() {
             restoringSession=false
             filesRetryPending=false;filesLoading=false;filesError="Sessione da ricollegare"
             accessToken=null;accountLabel=null
-            refreshHandler.removeCallbacks(refreshTask)
             if(!isFinishing && !isDestroyed){if(settingsOpen)settings() else render()}
             return
         }
-        if(!isFinishing && !isDestroyed) AlertDialog.Builder(this).setTitle("Google Drive").setMessage(message).setPositiveButton("OK",null).show()
+        if(!isFinishing && !isDestroyed) AlertDialog.Builder(this).setTitle("Nextcloud").setMessage(message).setPositiveButton("OK",null).show()
     }
-    private fun acceptAuthorization(result:com.google.android.gms.auth.api.identity.AuthorizationResult){
-        val token=result.accessToken
-        if(token.isNullOrBlank()){connectionError("Google non ha restituito un token di accesso.");return}
-        Thread {
+    private fun connectNextcloud(cfg:Nextcloud.Config){
+        if(connecting)return
+        connecting=true
+        val previousConfig=Nextcloud.config
+        Nextcloud.config=cfg
+        Thread{
             try{
-                val url=java.net.URL("https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress),storageQuota(limit,usage)")
-                val connection=url.openConnection() as java.net.HttpURLConnection
-                val label=try{
-                    connection.connectTimeout=15000;connection.readTimeout=15000
-                    connection.setRequestProperty("Authorization","Bearer "+token)
-                    if(connection.responseCode==401)throw UnauthorizedToken()
-                    if(connection.responseCode!=200)throw java.io.IOException("Drive API "+connection.responseCode)
-                    val about=org.json.JSONObject(connection.inputStream.bufferedReader().use{it.readText()})
-                    val quota=about.optJSONObject("storageQuota")
-                    val used=quota?.optString("usage")?.toLongOrNull()
-                    val limit=quota?.optString("limit")?.toLongOrNull()
-                    runOnUiThread{quotaText=if(used==null)"Spazio non disponibile" else formatSize(used)+(if(limit!=null)" di "+formatSize(limit) else "")+" utilizzati";quotaPercent=if(used!=null && limit!=null && limit>0)(used.toDouble()/limit*100).toInt().coerceIn(0,100) else 0}
-                    val user=about.getJSONObject("user")
-                    user.optString("emailAddress").also{if(it.isBlank())throw java.io.IOException("Missing account email")}
-                }finally{connection.disconnect()}
+                val data=Nextcloud.ocs("GET","/ocs/v2.php/cloud/user").optJSONObject("data")
+                    ?: throw java.io.IOException("Risposta Nextcloud non valida.")
+                val quota=data.optJSONObject("quota")
+                val used=quota?.optLong("used",-1L)?.takeIf{it>=0}
+                val total=quota?.optLong("total",-1L)?.takeIf{it>0}
                 runOnUiThread{
                     if(!isFinishing && !isDestroyed){
-                        val expected=sessionPrefs.getString("account_email",null)
-                        if(expected!=null && !expected.equals(label,true)){connectionError("Account Google diverso da quello salvato.");return@runOnUiThread}
+                        quotaText=if(used==null)"Spazio non disponibile" else formatSize(used)+(if(total!=null)" di "+formatSize(total) else "")+" utilizzati"
+                        quotaPercent=if(used!=null && total!=null)(used.toDouble()/total*100).toInt().coerceIn(0,100) else 0
                         val wasRestoring=restoringSession
-                        accessToken=token;accountLabel=label;connecting=false;restoringSession=false
-                        sessionPrefs.edit().putString("account_email",label).apply()
-                        tokenCheckedAt=android.os.SystemClock.elapsedRealtime();retryUnauthorized=false;scheduleRefresh();OfflineStore.schedule(this)
+                        Nextcloud.save(this,cfg)
+                        accessToken=cfg.basic;accountLabel=cfg.label;connecting=false;restoringSession=false
+                        OfflineStore.schedule(this)
                         val retryFiles=filesRetryPending;filesRetryPending=false
                         loadRootFiles(retryFiles)
                         if(settingsOpen)settings() else render()
-                        if(!wasRestoring)Toast.makeText(this,"Account Google collegato",Toast.LENGTH_SHORT).show()
+                        if(!wasRestoring)Toast.makeText(this,"Account Nextcloud collegato",Toast.LENGTH_SHORT).show()
                     }
                 }
-            }catch(e:UnauthorizedToken){runOnUiThread{if(!isFinishing && !isDestroyed)retryExpiredToken(token)}}catch(e:Exception){runOnUiThread{connectionError("Accesso a Google Drive non riuscito. Riprova.")}}
+            }catch(e:Exception){
+                Nextcloud.config=previousConfig
+                runOnUiThread{if(!isFinishing && !isDestroyed)connectionError(e.message?:"Accesso a Nextcloud non riuscito. Riprova.")}
+            }
         }.start()
     }
-    private fun disconnectGoogle(){
+    private fun showLoginDialog(){
+        if(connecting)return
+        val saved=Nextcloud.load(this)
+        val server=AppCompatEditText(this).apply{
+            hint="Indirizzo server (es. https://cloud.esempio.it)";isSingleLine=true
+            inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            setText(saved?.server.orEmpty())
+        }
+        val user=AppCompatEditText(this).apply{
+            hint="Nome utente";isSingleLine=true;setText(saved?.user.orEmpty())
+        }
+        val password=AppCompatEditText(this).apply{
+            hint="Password o password app";isSingleLine=true
+            inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val body=col().apply{
+            setPadding(dp(20),dp(8),dp(20),dp(12))
+            addView(txt("Collega il tuo server Nextcloud. Consigliata una password app creata nelle impostazioni Nextcloud.",14f,false,muted))
+            addView(server);addView(user);addView(password)
+        }
+        val d=AlertDialog.Builder(this).setTitle("Account Nextcloud").setView(body)
+            .setNegativeButton("Annulla",null).setPositiveButton("Collega",null).show()
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val normalized=Nextcloud.normalizeServer(server.text.toString())
+            val name=user.text.toString().trim()
+            val secret=password.text.toString()
+            when{
+                normalized==null->server.error="Inserisci un indirizzo https valido"
+                name.isBlank()->user.error="Inserisci il nome utente"
+                secret.isBlank()->password.error="Inserisci la password"
+                else->{d.dismiss();restoringSession=false;connectNextcloud(Nextcloud.Config(normalized,name,secret))}
+            }
+        }
+    }
+    private fun disconnectNextcloud(){
         if(connecting || operationBusy){operationMessage("Disconnessione","Attendi il completamento dell’operazione in corso.");return}
         val email=sessionPrefs.getString("account_email",null) ?: accountLabel ?: return
         if(OfflineStore.pending(this,email).isNotEmpty()){operationMessage("Disconnessione","Sincronizza o annulla le modifiche offline in attesa prima di scollegare l’account.");return}
-        connecting=true
-        refreshHandler.removeCallbacks(refreshTask)
-        val request=com.google.android.gms.auth.api.identity.RevokeAccessRequest.builder()
-            .setAccount(android.accounts.Account(email,"com.google"))
-            .setScopes(listOf(com.google.android.gms.common.api.Scope("https://www.googleapis.com/auth/drive")))
-            .build()
-        authorization.revokeAccess(request).addOnSuccessListener(this){
-            accessToken=null;accountLabel=null;tokenCheckedAt=0L
-            restoringSession=false;retryUnauthorized=false;connecting=false
-            sessionPrefs.edit().remove("account_email").apply()
-            listingPrefs.edit().clear().apply();currentListingKey=null;listingCached=false
-            OfflineStore.cancel(this);OfflineStore.clear(this,email);java.io.File(cacheDir,"offline-open").deleteRecursively();thumbnailDisk().deleteRecursively()
-            selecting=false;selected.clear()
-            query="";folders.clear();globalSearch=false;quotaText="Spazio non disponibile";quotaPercent=0
-            thumbnails.evictAll();folderCounts.clear();loadGeneration++;realEntries=emptyList();filesLoaded=false;filesLoading=false;filesError=null;filesRetryPending=false
-            if(settingsOpen)settings() else render()
-            Toast.makeText(this,"Account scollegato e accesso revocato",Toast.LENGTH_SHORT).show()
-        }.addOnFailureListener(this){
-            connecting=false
-            if(accessToken!=null)scheduleRefresh()
-            AlertDialog.Builder(this).setTitle("Disconnessione non riuscita")
-                .setMessage("Non è stato possibile confermare la revoca dell’accesso Google. Riprova con una connessione attiva.")
-                .setPositiveButton("Riprova"){_,_->disconnectGoogle()}
-                .setNegativeButton("Annulla",null).show()
-        }
+        accessToken=null;accountLabel=null
+        restoringSession=false;connecting=false
+        Nextcloud.clear(this)
+        listingPrefs.edit().clear().apply();currentListingKey=null;listingCached=false
+        OfflineStore.cancel(this);OfflineStore.clear(this,email);java.io.File(cacheDir,"offline-open").deleteRecursively();thumbnailDisk().deleteRecursively()
+        selecting=false;selected.clear()
+        query="";folders.clear();globalSearch=false;quotaText="Spazio non disponibile";quotaPercent=0
+        thumbnails.evictAll();folderCounts.clear();loadGeneration++;realEntries=emptyList();filesLoaded=false;filesLoading=false;filesError=null;filesRetryPending=false
+        if(settingsOpen)settings() else render()
+        Toast.makeText(this,"Account Nextcloud scollegato",Toast.LENGTH_SHORT).show()
     }
     private fun confirmDisconnect(){
         AlertDialog.Builder(this).setTitle("Disconnetti account")
-            .setMessage("Vuoi scollegare l’account e revocare l’accesso di SamDrive a Google Drive? Le copie offline locali verranno rimosse; i file su Drive non verranno eliminati.")
-            .setPositiveButton("Disconnetti"){_,_->disconnectGoogle()}
+            .setMessage("Vuoi scollegare l’account Nextcloud da SamDrive? Le copie offline locali verranno rimosse; i file sul server non verranno eliminati.")
+            .setPositiveButton("Disconnetti"){_,_->disconnectNextcloud()}
             .setNegativeButton("Annulla",null).show()
     }
     private fun accountAction(){
         if(connecting)return
-        retryUnauthorized=false
         if(accountLabel==null){
-            val saved=sessionPrefs.getString("account_email",null)
-            if(saved==null){connectGoogle();return}
-            AlertDialog.Builder(this).setTitle("Account Google").setMessage(saved)
-                .setPositiveButton("Ricollega"){_,_->connectGoogle(saved)}
-                .setNeutralButton("Disconnetti"){_,_->confirmDisconnect()}
+            val saved=Nextcloud.load(this)
+            if(saved==null){showLoginDialog();return}
+            AlertDialog.Builder(this).setTitle("Account Nextcloud").setMessage(saved.label+"\n"+saved.server)
+                .setPositiveButton("Ricollega"){_,_->restoringSession=false;connectNextcloud(saved)}
+                .setNeutralButton("Modifica"){_,_->showLoginDialog()}
                 .setNegativeButton("Annulla",null).show()
             return
         }
-        AlertDialog.Builder(this).setTitle("Account Google").setMessage(accountLabel)
+        AlertDialog.Builder(this).setTitle("Account Nextcloud")
+            .setMessage(accountLabel+"\n"+(Nextcloud.config?.server.orEmpty()))
             .setPositiveButton("Disconnetti"){_,_->confirmDisconnect()}
+            .setNeutralButton("Modifica"){_,_->showLoginDialog()}
             .setNegativeButton("Annulla",null).show()
     }
     private val folders=mutableListOf<Entry>()
@@ -278,8 +227,8 @@ class MainActivity : AppCompatActivity() {
     }
     private fun selectionAction(i:Int){
         val entries=selected.toList()
-        if(accessToken==null || accountLabel==null){operationMessage("Drive",if(connecting)"Connessione in corso." else "Ricollega l’account Google.");return}
-        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Drive","Seleziona file di un account collegato.");return}
+        if(accessToken==null || accountLabel==null){operationMessage("Nextcloud",if(connecting)"Connessione in corso." else "Ricollega l’account Nextcloud.");return}
+        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Nextcloud","Seleziona file di un account collegato.");return}
         if(tab==4){
             when(i){
                 0->confirmOperation("Ripristina","Ripristinare "+entries.size+" elementi dal cestino?"){setTrashed(entries,false)}
@@ -306,24 +255,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-    private fun driveLink(e:Entry):String{
-        if(e.web.isNotBlank()){
-            val uri=android.net.Uri.parse(e.web)
-            if(uri.scheme=="https" && uri.host in listOf("drive.google.com","docs.google.com","sheets.google.com","slides.google.com"))return e.web
-        }
-        val builder=if(e.kind=="folder")android.net.Uri.parse("https://drive.google.com/drive/folders/"+android.net.Uri.encode(e.id.orEmpty())).buildUpon()
-            else android.net.Uri.parse("https://drive.google.com/open").buildUpon().appendQueryParameter("id",e.id.orEmpty())
-        if(e.resourceKey.isNotBlank())builder.appendQueryParameter("resourcekey",e.resourceKey)
-        return builder.build().toString()
-    }
+    private fun driveLink(e:Entry):String=Nextcloud.webLink(e.resourceKey)
     private fun shareEntries(entries:List<Entry>){
-        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Condividi","Seleziona file di Google Drive.");return}
+        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Condividi","Seleziona file di Nextcloud.");return}
         sheet("Condividi",listOf("Copia link","Condividi tramite Android","Invita tramite email","Gestisci accesso")){choice->
             when(choice){
                 0->{
                     val text=entries.joinToString("\n"){driveLink(it)}
                     val clipboard=getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link Google Drive",text))
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link Nextcloud",text))
                     Toast.makeText(this,"Link copiati. Le autorizzazioni non sono cambiate.",Toast.LENGTH_SHORT).show()
                 }
                 1->{
@@ -345,40 +285,36 @@ class MainActivity : AppCompatActivity() {
         "reader"->"Lettore";"commenter"->"Commentatore";"writer"->"Editor";"owner"->"Proprietario"
         "organizer"->"Gestore";"fileOrganizer"->"Gestore dei contenuti";else->role
     }
-    private data class DrivePermission(val id:String,val type:String,val role:String,val label:String,val inherited:Boolean,val discoverable:Boolean,val deleted:Boolean)
-    private fun permissionCollection(e:Entry)=filePath(e.id!!)+"/permissions"
-    private fun permissionPath(e:Entry,p:DrivePermission)=permissionCollection(e)+"/"+android.net.Uri.encode(p.id)+"?supportsAllDrives=true"
+    private data class DrivePermission(val id:String,val type:String,val role:String,val label:String,val inherited:Boolean,val discoverable:Boolean,val deleted:Boolean,val url:String="")
+    private fun sharePermissions(role:String,folder:Boolean):Int=when(role){
+        "writer"->if(folder)15 else 3
+        else->1
+    }
     private fun listPermissions(token:String,e:Entry):List<DrivePermission>{
+        val data=Nextcloud.ocs("GET","/ocs/v2.php/apps/files_sharing/api/v1/shares?path="+
+            android.net.Uri.encode("/"+e.id!!.trim('/'))+"&reshares=true").optJSONArray("data")
+            ?: return emptyList()
         val items=mutableListOf<DrivePermission>()
-        var page:String?=null
-        do{
-            val builder=android.net.Uri.parse("https://www.googleapis.com/drive/v3/"+permissionCollection(e)).buildUpon()
-                .appendQueryParameter("supportsAllDrives","true")
-                .appendQueryParameter("pageSize","100")
-                .appendQueryParameter("fields","nextPageToken,permissions(id,type,role,emailAddress,displayName,domain,deleted,allowFileDiscovery,permissionDetails(inherited))")
-            page?.let{builder.appendQueryParameter("pageToken",it)}
-            val json=driveJson(token,permissionCollection(e)+"?"+builder.build().encodedQuery)
-            val array=json.optJSONArray("permissions") ?: org.json.JSONArray()
-            for(i in 0 until array.length()){
-                val p=array.getJSONObject(i)
-                val type=p.optString("type")
-                val details=p.optJSONArray("permissionDetails")
-                val inherited=details!=null && details.length()>0 && (0 until details.length()).all{details.optJSONObject(it)?.optBoolean("inherited")==true}
-                val label=when(type){
-                    "anyone"->"Chiunque abbia il link"
-                    "domain"->p.optString("domain").ifBlank{"Dominio"}
-                    else->listOf(p.optString("displayName"),p.optString("emailAddress")).filter{it.isNotBlank()}.distinct().joinToString(" · ").ifBlank{"Utente o gruppo"}
-                }
-                items.add(DrivePermission(p.getString("id"),type,p.getString("role"),label,inherited,p.optBoolean("allowFileDiscovery"),p.optBoolean("deleted")))
+        for(i in 0 until data.length()){
+            val p=data.optJSONObject(i) ?: continue
+            val shareType=p.optInt("share_type",-1)
+            val type=when(shareType){3->"anyone";1->"group";else->"user"}
+            val permissions=p.optInt("permissions",1)
+            val role=if(permissions and 2!=0)"writer" else "reader"
+            val label=when(type){
+                "anyone"->"Chiunque abbia il link"
+                "group"->p.optString("share_with_displayname").ifBlank{p.optString("share_with")}.ifBlank{"Gruppo"}
+                else->listOf(p.optString("share_with_displayname"),p.optString("share_with"))
+                    .filter{it.isNotBlank()}.distinct().joinToString(" · ").ifBlank{"Utente"}
             }
-            page=json.optString("nextPageToken").takeIf{it.isNotBlank()}
-        }while(page!=null)
+            items.add(DrivePermission(p.optString("id"),type,role,label,false,false,false,p.optString("url")))
+        }
         return items
     }
     private fun <T> sharingRequest(title:String,work:(String)->T,success:(T)->Unit){
         val token=accessToken
         val email=accountLabel
-        if(token==null || email==null){operationMessage(title,"Collega un account Google Drive.");return}
+        if(token==null || email==null){operationMessage(title,"Collega un account Nextcloud.");return}
         if(operationBusy)return
         operationBusy=true
         val progress=AlertDialog.Builder(this).setTitle(title).setMessage("Operazione in corso…").setCancelable(false).show()
@@ -422,8 +358,12 @@ class MainActivity : AppCompatActivity() {
                 sharingRequest("Invita persone",{token->
                     var done=0
                     try{for(e in entries){
-                        val bodyJson=org.json.JSONObject().put("type","user").put("role",shareRoles[index]).put("emailAddress",recipient)
-                        driveJson(token,permissionCollection(e)+"?supportsAllDrives=true&sendNotificationEmail="+send,"POST",bodyJson);done++
+                        Nextcloud.ocs("POST","/ocs/v2.php/apps/files_sharing/api/v1/shares",mapOf(
+                            "path" to "/"+e.id!!.trim('/'),
+                            "shareType" to "4",
+                            "shareWith" to recipient,
+                            "permissions" to sharePermissions(shareRoles[index],e.kind=="folder").toString()
+                        ));done++
                     }}catch(error:Exception){throw java.io.IOException("$done di "+entries.size+" elementi condivisi. "+(error.message?:"Errore"),error)}
                     done
                 }){done->Toast.makeText(this,"$done elementi condivisi",Toast.LENGTH_SHORT).show();after?.invoke()}
@@ -436,8 +376,7 @@ class MainActivity : AppCompatActivity() {
         if(entries.size!=1){operationMessage("Gestisci accesso","Seleziona un singolo file o cartella per gestire le autorizzazioni.");return}
         val e=entries.first()
         sharingRequest("Gestisci accesso",{token->
-            val info=driveJson(token,filePath(e.id!!)+"?supportsAllDrives=true&fields=capabilities(canShare)")
-            AccessSnapshot(listPermissions(token,e),info.optJSONObject("capabilities")?.optBoolean("canShare")==true)
+            AccessSnapshot(listPermissions(token,e),true)
         }){snapshot->showAccess(e,snapshot)}
     }
     private fun showAccess(e:Entry,snapshot:AccessSnapshot){
@@ -472,13 +411,13 @@ class MainActivity : AppCompatActivity() {
             else if(public.none{it.inherited}){
                 body.addView(button("Modifica accesso tramite link"){d.dismiss();changeGeneralAccess(e,public,email){reopen()}})
                 body.addView(button("Limita accesso"){d.dismiss();confirmOperation("Limita accesso","Rimuovere l'accesso a chiunque abbia il link? Gli accessi individuali restano invariati."){
-                    if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
-                    sharingRequest("Limita accesso",{token->for(p in public)driveJson(token,permissionPath(e,p),"DELETE");Unit}){reopen()}
+                    if(accountLabel!=email){operationMessage("Nextcloud","Account cambiato.");return@confirmOperation}
+                    sharingRequest("Limita accesso",{token->for(p in public)Nextcloud.ocs("DELETE","/ocs/v2.php/apps/files_sharing/api/v1/shares/"+android.net.Uri.encode(p.id));Unit}){reopen()}
                 }})
             }else body.addView(txt("L'accesso pubblico è ereditato. Modificalo nella cartella di origine.",14f,false,muted))
         }
         body.addView(button("Copia link"){
-            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Link Google Drive",driveLink(e)))
+            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Link Nextcloud",public.firstOrNull{it.url.isNotBlank()}?.url ?: driveLink(e)))
             Toast.makeText(this,"Link copiato",Toast.LENGTH_SHORT).show()
         })
         d.show()
@@ -488,11 +427,11 @@ class MainActivity : AppCompatActivity() {
         val options=shareRoleLabels.toList()+listOf("Rimuovi accesso")
         AlertDialog.Builder(this).setTitle(p.label).setItems(options.toTypedArray()){_,i->
             if(i==3)confirmOperation("Rimuovi accesso","Revocare l'accesso a "+p.label+"?"){
-                if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
-                sharingRequest("Rimuovi accesso",{token->driveJson(token,permissionPath(e,p),"DELETE")}){after()}
+                if(accountLabel!=email){operationMessage("Nextcloud","Account cambiato.");return@confirmOperation}
+                sharingRequest("Rimuovi accesso",{token->Nextcloud.ocs("DELETE","/ocs/v2.php/apps/files_sharing/api/v1/shares/"+android.net.Uri.encode(p.id))}){after()}
             }else if(shareRoles[i]!=p.role)confirmOperation("Modifica accesso","Assegnare a "+p.label+" il ruolo "+shareRoleLabels[i]+"?"){
-                if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
-                sharingRequest("Modifica accesso",{token->driveJson(token,permissionPath(e,p),"PATCH",org.json.JSONObject().put("role",shareRoles[i]))}){after()}
+                if(accountLabel!=email){operationMessage("Nextcloud","Account cambiato.");return@confirmOperation}
+                sharingRequest("Modifica accesso",{token->Nextcloud.ocs("PUT","/ocs/v2.php/apps/files_sharing/api/v1/shares/"+android.net.Uri.encode(p.id),mapOf("permissions" to sharePermissions(shareRoles[i],e.kind=="folder").toString()))}){after()}
             }else after()
         }.setNegativeButton("Annulla"){_,_->after()}.show()
     }
@@ -500,13 +439,14 @@ class MainActivity : AppCompatActivity() {
         if(public.any{it.inherited})return
         AlertDialog.Builder(this).setTitle("Chiunque abbia il link").setItems(shareRoleLabels){_,i->
             confirmOperation("Conferma accesso tramite link","Chiunque ottenga il link potrà accedere come "+shareRoleLabels[i]+", anche senza invito personale. Continuare?"){
-                if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
+                if(accountLabel!=email){operationMessage("Nextcloud","Account cambiato.");return@confirmOperation}
                 sharingRequest("Accesso tramite link",{token->
                     val existing=listPermissions(token,e).filter{it.type=="anyone"}
-                    if(existing.any{it.inherited})throw java.io.IOException("Accesso ereditato: modificalo nella cartella di origine.")
-                    val body=org.json.JSONObject().put("role",shareRoles[i]).put("allowFileDiscovery",false)
-                    if(existing.isEmpty())driveJson(token,permissionCollection(e)+"?supportsAllDrives=true","POST",body.put("type","anyone"))
-                    else for(p in existing)driveJson(token,permissionPath(e,p),"PATCH",body)
+                    val permissions=sharePermissions(shareRoles[i],e.kind=="folder").toString()
+                    if(existing.isEmpty())Nextcloud.ocs("POST","/ocs/v2.php/apps/files_sharing/api/v1/shares",mapOf(
+                        "path" to "/"+e.id!!.trim('/'),"shareType" to "3","permissions" to permissions))
+                    else for(p in existing)Nextcloud.ocs("PUT","/ocs/v2.php/apps/files_sharing/api/v1/shares/"+
+                        android.net.Uri.encode(p.id),mapOf("permissions" to permissions))
                     Unit
                 }){after()}
             }
@@ -515,38 +455,12 @@ class MainActivity : AppCompatActivity() {
     private fun confirmOperation(title:String,message:String,action:()->Unit){
         AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Annulla",null).setPositiveButton("Conferma"){_,_->action()}.show()
     }
-    private fun filePath(id:String)="files/"+android.net.Uri.encode(id)
-    private fun queryLiteral(s:String)=s.replace("\\","\\\\").replace("'","\\'")
-    private fun driveJson(token:String,path:String,method:String="GET",body:org.json.JSONObject?=null):org.json.JSONObject{
-        val conn=driveConnection(token,path,method)
-        try{
-            if(body!=null){
-                conn.doOutput=true;conn.setRequestProperty("Content-Type","application/json; charset=UTF-8")
-                conn.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
-            }
-            checkDriveResponse(conn)
-            if(conn.responseCode==204)return org.json.JSONObject()
-            val result=conn.inputStream.bufferedReader().use{it.readText()}
-            return if(result.isBlank())org.json.JSONObject() else org.json.JSONObject(result)
-        }finally{conn.disconnect()}
-    }
-    private fun findDriveFiles(token:String,filter:String,fields:String):List<org.json.JSONObject>{
-        val result=mutableListOf<org.json.JSONObject>()
-        var page:String?=null
-        do{
-            val uri=android.net.Uri.parse("https://www.googleapis.com/drive/v3/files").buildUpon()
-                .appendQueryParameter("q",filter).appendQueryParameter("fields","nextPageToken,files($fields)")
-                .appendQueryParameter("pageSize","1000").apply{page?.let{appendQueryParameter("pageToken",it)}}.build()
-            val json=driveJson(token,"files?"+uri.encodedQuery)
-            val items=json.getJSONArray("files")
-            for(i in 0 until items.length())result.add(items.getJSONObject(i))
-            page=json.optString("nextPageToken").takeIf{it.isNotBlank()}
-        }while(page!=null)
-        return result
-    }
+    private fun parentPath(path:String):String=path.trim('/').substringBeforeLast('/',"")
+    private fun joinPath(parent:String,name:String):String=
+        if(parent.isBlank() || parent=="root")name else parent.trim('/')+"/"+name
     private fun uniqueDriveName(token:String,parent:String,name:String,exclude:String?=null,folder:Boolean=false):String{
-        val names=findDriveFiles(token,"'"+queryLiteral(parent)+"' in parents and trashed = false","id,name")
-            .filter{it.optString("id")!=exclude}.map{it.optString("name")}.toHashSet()
+        val names=Nextcloud.listChildren(if(parent=="root")"" else parent)
+            .filter{it.path!=exclude}.map{it.name}.toHashSet()
         if(name !in names)return name
         val dot=if(folder)-1 else (name.lastIndexOf('.').takeIf{it>0} ?: -1)
         val base=if(dot>0)name.substring(0,dot) else name
@@ -554,6 +468,24 @@ class MainActivity : AppCompatActivity() {
         var n=1
         while("$base ($n)$ext" in names)n++
         return "$base ($n)$ext"
+    }
+    private fun entryOf(item:Nextcloud.Item):Entry{
+        val kind=when{
+            item.folder->"folder"
+            item.mime.startsWith("image/")->"image"
+            item.mime.startsWith("video/")->"video"
+            item.mime.startsWith("audio/")->"audio"
+            item.mime.startsWith("text/")->"text"
+            item.mime=="application/pdf"->"pdf"
+            item.mime.contains("spreadsheet") || item.mime.contains("excel")->"sheet"
+            else->"doc"
+        }
+        val detail=if(item.folder)"Cartella" else item.size?.let{formatSize(it)} ?: "File Nextcloud"
+        val id=if(item.trashName.isNotBlank())"trash:"+item.trashName else item.path
+        return Entry(item.name,detail,kind,item.modified,id,item.size,
+            Nextcloud.webLink(item.fileId),
+            if(item.fileId.isNotBlank() && kind=="image")Nextcloud.previewUrl(item.fileId) else "",
+            item.mime,item.favorite,item.fileId)
     }
     private fun mutateEntries(title:String,entries:List<Entry>,work:(String,Entry)->Unit){
         runDriveOperation(title){token->
@@ -564,28 +496,29 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun setTrashed(entries:List<Entry>,trashed:Boolean)=mutateEntries(if(trashed)"Cestino" else "Ripristino",entries){token,e->
-        driveJson(token,filePath(e.id!!),"PATCH",org.json.JSONObject().put("trashed",trashed))
+        val id=e.id!!
+        if(trashed)Nextcloud.simple("DELETE",Nextcloud.davUrl(id))
+        else Nextcloud.simple("MOVE",Nextcloud.trashUrl(id.removePrefix("trash:")),Nextcloud.trashRestoreUrl())
     }
     private fun deleteEntries(entries:List<Entry>)=mutateEntries("Eliminazione definitiva",entries){token,e->
-        driveJson(token,filePath(e.id!!),"DELETE")
+        Nextcloud.simple("DELETE",Nextcloud.trashUrl(e.id!!.removePrefix("trash:")))
     }
-    private val TRASH_FILTER="trashed = true and 'me' in owners"
     private fun emptyTrash(){
-        confirmOperation("Svuota cestino","Eliminare definitivamente tutti i file di tua proprietà nel cestino Google Drive? L'operazione è irreversibile."){
+        confirmOperation("Svuota cestino","Eliminare definitivamente tutti i file nel cestino Nextcloud? L'operazione è irreversibile."){
             runDriveOperation("Svuota cestino",onSuccess={
                 accountLabel?.let{email->saveListing(email,OfflineStore.key(email+"\n4\nroot\n"),emptyList())}
                 if(tab==4 && !globalSearch){realEntries=emptyList();visibleEntries=emptyList();listingCached=false;filesLoaded=true;folderCounts.clear()}
             }){token->
-                driveJson(token,"files/trash","DELETE")
-                var remaining=findDriveFiles(token,TRASH_FILTER,"id").size
-                repeat(2){if(remaining>0){Thread.sleep(500);remaining=findDriveFiles(token,TRASH_FILTER,"id").size}}
-                if(remaining>0)throw java.io.IOException("Google Drive segnala ancora $remaining elementi nel cestino. Aggiorna l’elenco e riprova.")
+                Nextcloud.simple("DELETE",Nextcloud.trashUrl())
+                var remaining=Nextcloud.trashItems().size
+                repeat(2){if(remaining>0){Thread.sleep(500);remaining=Nextcloud.trashItems().size}}
+                if(remaining>0)throw java.io.IOException("Nextcloud segnala ancora $remaining elementi nel cestino. Aggiorna l’elenco e riprova.")
                 "Cestino svuotato"
             }
         }
     }
     private fun setStarred(entries:List<Entry>,starred:Boolean)=mutateEntries("Speciali",entries){token,e->
-        driveJson(token,filePath(e.id!!),"PATCH",org.json.JSONObject().put("starred",starred))
+        Nextcloud.setFavorite(e.id!!,starred)
     }
     private fun renameEntry(entries:List<Entry>){
         val e=entries.singleOrNull()
@@ -595,21 +528,20 @@ class MainActivity : AppCompatActivity() {
         val dialog=AlertDialog.Builder(this).setTitle("Rinomina").setView(box).setNegativeButton("Annulla",null).setPositiveButton("Salva",null).show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val name=input.text.toString().trim()
-            if(name.isBlank()){input.error="Inserisci un nome";return@setOnClickListener}
+            if(name.isBlank() || name.contains('/')){input.error="Inserisci un nome valido";return@setOnClickListener}
             dialog.dismiss()
             if(name!=e.name)runDriveOperation("Rinomina"){token->
                 val id=e.id!!
-                val info=driveJson(token,filePath(id)+"?fields=parents")
-                val parent=info.optJSONArray("parents")?.optString(0)?.takeIf{it.isNotBlank()}
-                val chosen=if(parent!=null)uniqueDriveName(token,parent,name,id,e.kind=="folder") else name
-                driveJson(token,filePath(id),"PATCH",org.json.JSONObject().put("name",chosen))
+                val parent=parentPath(id)
+                val chosen=uniqueDriveName(token,parent,name,id,e.kind=="folder")
+                Nextcloud.simple("MOVE",Nextcloud.davUrl(id),Nextcloud.davUrl(joinPath(parent,chosen)))
                 "Rinominato: $chosen"
             }
         }
     }
     private fun chooseDestination(entries:List<Entry>,copy:Boolean){
         val email=accountLabel
-        if(email==null || accessToken==null){operationMessage("Drive","Collega un account Google.");return}
+        if(email==null || accessToken==null){operationMessage("Nextcloud","Collega un account Nextcloud.");return}
         val chain=mutableListOf("root" to "I miei file")
         val box=col().apply{setPadding(dp(16),dp(8),dp(16),dp(8))}
         val heading=txt("I miei file",15f,true)
@@ -626,7 +558,7 @@ class MainActivity : AppCompatActivity() {
             heading.text=chain.joinToString(" › "){it.second}
             rows.removeAllViews();rows.addView(txt("Caricamento…",14f,false,muted));choose.isEnabled=false
             Thread{
-                val result=runCatching{findDriveFiles(token,"'"+queryLiteral(parent)+"' in parents and trashed = false and mimeType = 'application/vnd.google-apps.folder'","id,name").sortedBy{it.optString("name").lowercase()}}
+                val result=runCatching{Nextcloud.listChildren(if(parent=="root")"" else parent).filter{it.folder}.sortedBy{it.name.lowercase()}}
                 runOnUiThread{
                     if(dialog.isShowing && gen==generation && accountLabel==email){
                         rows.removeAllViews()
@@ -634,7 +566,7 @@ class MainActivity : AppCompatActivity() {
                         result.onSuccess{items->
                             choose.isEnabled=true
                             for(item in items){
-                                val id=item.getString("id");val name=item.getString("name")
+                                val id=item.path;val name=item.name
                                 if(entries.none{it.id==id})rows.addView(button("📁  $name"){chain.add(id to name);load()}.apply{gravity=Gravity.START})
                             }
                             if(items.isEmpty())rows.addView(txt("Nessuna sottocartella",14f,false,muted))
@@ -645,45 +577,20 @@ class MainActivity : AppCompatActivity() {
         }
         choose.setOnClickListener{
             val parent=chain.last().first
-            if(accountLabel!=email){dialog.dismiss();operationMessage("Drive","Account cambiato.");return@setOnClickListener}
+            if(accountLabel!=email){dialog.dismiss();operationMessage("Nextcloud","Account cambiato.");return@setOnClickListener}
             dialog.dismiss()
             mutateEntries(if(copy)"Copia" else "Spostamento",entries){token,e->
                 val id=e.id!!
-                if(e.kind=="folder")validateDestination(token,id,parent)
-                if(copy)copyDriveItem(token,id,parent)
-                else{
-                    val info=driveJson(token,filePath(id)+"?fields=parents,name,mimeType")
-                    val parents=info.optJSONArray("parents")
-                    val old=(0 until (parents?.length()?:0)).map{parents!!.getString(it)}
-                    val actualParent=if(parent=="root")driveJson(token,"files/root?fields=id").getString("id") else parent
-                    if(actualParent !in old){
-                        val name=uniqueDriveName(token,parent,info.getString("name"),id,e.kind=="folder")
-                        val params="addParents="+android.net.Uri.encode(actualParent)+(if(old.isEmpty())"" else "&removeParents="+android.net.Uri.encode(old.joinToString(",")))
-                        driveJson(token,filePath(id)+"?"+params,"PATCH",org.json.JSONObject().put("name",name))
-                    }
-                }
+                val destParent=if(parent=="root")"" else parent
+                if(e.kind=="folder" && (destParent==id || destParent.startsWith(id.trim('/')+"/")))
+                    throw java.io.IOException("La destinazione è interna alla cartella selezionata.")
+                if(parentPath(id)==destParent && !copy)return@mutateEntries
+                val name=uniqueDriveName(token,destParent,e.name,if(copy)null else id,e.kind=="folder")
+                Nextcloud.simple(if(copy)"COPY" else "MOVE",Nextcloud.davUrl(id),
+                    Nextcloud.davUrl(joinPath(destParent,name)))
             }
         }
         load()
-    }
-    private fun validateDestination(token:String,id:String,parent:String){
-        var current=parent
-        val visited=hashSetOf<String>()
-        while(current!="root" && visited.add(current)){
-            if(current==id)throw java.io.IOException("La destinazione è interna alla cartella selezionata.")
-            current=driveJson(token,filePath(current)+"?fields=parents").optJSONArray("parents")?.optString(0)?.takeIf{it.isNotBlank()} ?: "root"
-        }
-    }
-    private fun copyDriveItem(token:String,id:String,parent:String){
-        val info=driveJson(token,filePath(id)+"?fields=name,mimeType")
-        val folder=info.optString("mimeType")=="application/vnd.google-apps.folder"
-        val name=uniqueDriveName(token,parent,info.getString("name"),folder=folder)
-        val body=org.json.JSONObject().put("name",name).put("parents",org.json.JSONArray().put(parent))
-        if(folder){
-            val children=findDriveFiles(token,"'"+queryLiteral(id)+"' in parents and trashed = false","id")
-            val newId=driveJson(token,"files?fields=id","POST",body.put("mimeType","application/vnd.google-apps.folder")).getString("id")
-            for(child in children)copyDriveItem(token,child.getString("id"),newId)
-        }else driveJson(token,filePath(id)+"/copy?fields=id","POST",body)
     }
     private fun unavailable(){Toast.makeText(this,"Operazione non disponibile per questo elemento",Toast.LENGTH_SHORT).show()}
     private class TransferState{
@@ -762,34 +669,17 @@ class MainActivity : AppCompatActivity() {
     private fun operationMessage(title:String,message:String){
         if(!isFinishing && !isDestroyed)AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("OK",null).show()
     }
-    private fun driveConnection(token:String,path:String,method:String="GET",upload:Boolean=false):java.net.HttpURLConnection{
+    private fun ncConnection(url:String,method:String="GET"):java.net.HttpURLConnection{
         checkTransfer()
-        require(!path.startsWith("/") && !path.contains('\r') && !path.contains('\n'))
-        val base=if(upload)"https://www.googleapis.com/upload/drive/v3/" else "https://www.googleapis.com/drive/v3/"
-        return (java.net.URL(base+path).openConnection() as java.net.HttpURLConnection).apply{
-            requestMethod=method;connectTimeout=20000;readTimeout=60000;instanceFollowRedirects=false
-            setRequestProperty("Authorization","Bearer $token")
-            transferState?.connection=this
+        return Nextcloud.connection(url,method).also{
+            transferState?.connection=it
             checkTransfer()
         }
-    }
-    private fun checkDriveResponse(conn:java.net.HttpURLConnection){
-        val code=conn.responseCode
-        if(code !in 200..299)throw java.io.IOException(when(code){
-            401->"Sessione Google scaduta. Riprova dopo aver ricollegato l'account."
-            400->"Richiesta non valida per questo file o formato."
-            403->"Google Drive ha negato l'operazione. Verifica spazio e autorizzazioni."
-            404->"File o cartella non disponibile."
-            409->"Conflitto: aggiorna l’elenco e riprova."
-            429->"Troppe richieste a Google Drive. Riprova tra poco."
-            in 500..599->"Google Drive temporaneamente non disponibile. Riprova."
-            else->"Errore Google Drive ($code)"
-        })
     }
     private fun runDriveOperation(title:String,refresh:Boolean=true,transfer:Boolean=false,onSuccess:(()->Unit)?=null,work:(String)->String){
         val token=accessToken
         val email=accountLabel
-        if(token==null || email==null){operationMessage(title,"Collega un account Google Drive.");return}
+        if(token==null || email==null){operationMessage(title,"Collega un account Nextcloud.");return}
         if(operationBusy)return
         operationBusy=true
         val state=if(transfer)TransferState() else null
@@ -832,24 +722,18 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
     private fun createFolder(){
-        if(accessToken==null){operationMessage("Nuova cartella","Collega un account Google Drive.");return}
+        if(accessToken==null){operationMessage("Nuova cartella","Collega un account Nextcloud.");return}
         val parent=folders.lastOrNull()?.id ?: "root"
         val input=AppCompatEditText(this).apply{hint="Nome cartella";isSingleLine=true}
         val box=col().apply{setPadding(dp(24),0,dp(24),0);addView(input)}
         val dialog=AlertDialog.Builder(this).setTitle("Nuova cartella").setView(box).setNegativeButton("Annulla",null).setPositiveButton("Crea",null).show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val name=input.text.toString().trim()
-            if(name.isEmpty()){input.error="Inserisci un nome";return@setOnClickListener}
+            if(name.isEmpty() || name.contains('/')){input.error="Inserisci un nome valido";return@setOnClickListener}
             dialog.dismiss()
             runDriveOperation("Nuova cartella"){token->
                 val chosen=uniqueDriveName(token,parent,name,folder=true)
-                val json=org.json.JSONObject().put("name",chosen).put("mimeType","application/vnd.google-apps.folder").put("parents",org.json.JSONArray().put(parent))
-                val conn=driveConnection(token,"files?fields=id","POST")
-                try{
-                    conn.doOutput=true;conn.setRequestProperty("Content-Type","application/json; charset=UTF-8")
-                    conn.outputStream.use{it.write(json.toString().toByteArray(Charsets.UTF_8))}
-                    checkDriveResponse(conn);conn.inputStream.use{it.readBytes()}
-                }finally{conn.disconnect()}
+                Nextcloud.simple("MKCOL",Nextcloud.davUrl(joinPath(parent,chosen)))
                 "Cartella creata"
             }
         }
@@ -867,14 +751,14 @@ class MainActivity : AppCompatActivity() {
                 val name="Scansione "+java.text.SimpleDateFormat("yyyy-MM-dd HH-mm-ss",java.util.Locale.ITALY).format(java.util.Date())+".pdf"
                 runDriveOperation("Caricamento scansione",transfer=true){token->
                     uploadDocument(token,parent,pdf.uri,name,"application/pdf")
-                    "Scansione salvata su Drive"
+                    "Scansione salvata su Nextcloud"
                 }
             }
         }
     }
     private fun startScan(){
         val email=accountLabel
-        if(email==null || accessToken==null){operationMessage("Scansiona","Collega un account Google Drive.");return}
+        if(email==null || accessToken==null){operationMessage("Scansiona","Collega un account Nextcloud.");return}
         if(operationBusy)return
         scanAccount=email;scanParent=folders.lastOrNull()?.id ?: "root"
         val options=com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.Builder()
@@ -892,7 +776,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun startUpload(){
         val email=accountLabel
-        if(accessToken==null || email==null){operationMessage("Caricamento","Collega un account Google Drive.");return}
+        if(accessToken==null || email==null){operationMessage("Caricamento","Collega un account Nextcloud.");return}
         if(operationBusy)return
         uploadParent=folders.lastOrNull()?.id ?: "root";uploadAccount=email
         uploadPicker.launch(arrayOf("*/*"))
@@ -906,40 +790,26 @@ class MainActivity : AppCompatActivity() {
                 if(!c.isNull(1))size=c.getLong(1).takeIf{it>=0}
             }
         }
-        name=forcedName ?: name
+        name=(forcedName ?: name).replace('/','_')
         val mime=(forcedMime ?: contentResolver.getType(uri) ?: "application/octet-stream").takeIf{!it.contains('\r') && !it.contains('\n')} ?: "application/octet-stream"
-        val json=org.json.JSONObject().put("name",uniqueDriveName(token,parent,name)).put("parents",org.json.JSONArray().put(parent))
-        val boundary="samdrive_"+java.util.UUID.randomUUID().toString()
-        val prefix=("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$json\r\n--$boundary\r\nContent-Type: $mime\r\n\r\n").toByteArray(Charsets.UTF_8)
-        val suffix="\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
-        val conn=driveConnection(token,"files?uploadType=multipart&fields=id","POST",true)
+        val chosen=uniqueDriveName(token,parent,name)
+        val conn=ncConnection(Nextcloud.davUrl(joinPath(parent,chosen)),"PUT")
         try{
-            conn.doOutput=true;conn.setRequestProperty("Content-Type","multipart/related; boundary=$boundary")
+            conn.doOutput=true;conn.setRequestProperty("Content-Type",mime)
             val knownSize=size
-            if(knownSize!=null)conn.setFixedLengthStreamingMode(knownSize+prefix.size+suffix.size) else conn.setChunkedStreamingMode(65536)
+            if(knownSize!=null)conn.setFixedLengthStreamingMode(knownSize) else conn.setChunkedStreamingMode(65536)
             val input=contentResolver.openInputStream(uri) ?: throw java.io.IOException("Impossibile leggere $name")
-            input.use{source->conn.outputStream.use{out->out.write(prefix);transferBytes(source,out,name,size);out.write(suffix)}}
-            checkDriveResponse(conn);conn.inputStream.use{it.readBytes()}
+            input.use{source->conn.outputStream.use{out->transferBytes(source,out,name,size)}}
+            Nextcloud.check(conn);runCatching{conn.inputStream.use{it.readBytes()}}
         }finally{conn.disconnect()}
     }
-    private data class DownloadSpec(val name:String,val mime:String,val export:Boolean=false)
-    private fun downloadSpec(name:String,mime:String):DownloadSpec{
-        val pair=when(mime){
-            "application/vnd.google-apps.document"->"application/vnd.openxmlformats-officedocument.wordprocessingml.document" to ".docx"
-            "application/vnd.google-apps.spreadsheet"->"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" to ".xlsx"
-            "application/vnd.google-apps.presentation"->"application/vnd.openxmlformats-officedocument.presentationml.presentation" to ".pptx"
-            "application/vnd.google-apps.drawing"->"application/pdf" to ".pdf"
-            else->null
-        }
-        if(pair!=null)return DownloadSpec(if(name.endsWith(pair.second,true))name else name+pair.second,pair.first,true)
-        if(mime.startsWith("application/vnd.google-apps."))throw java.io.IOException("Formato Google non esportabile: $name")
-        return DownloadSpec(name,mime.ifBlank{"application/octet-stream"})
-    }
+    private data class DownloadSpec(val name:String,val mime:String)
+    private fun downloadSpec(name:String,mime:String):DownloadSpec=
+        DownloadSpec(name,mime.ifBlank{"application/octet-stream"})
     private fun downloadMedia(token:String,id:String,spec:DownloadSpec,output:java.io.OutputStream){
-        val path=filePath(id)+(if(spec.export)"/export?mimeType="+android.net.Uri.encode(spec.mime) else "?alt=media")
-        val conn=driveConnection(token,path)
+        val conn=ncConnection(Nextcloud.davUrl(id))
         try{
-            checkDriveResponse(conn)
+            Nextcloud.check(conn)
             conn.inputStream.use{input->transferBytes(input,output,spec.name,conn.contentLengthLong.takeIf{it>=0})}
         }finally{conn.disconnect()}
     }
@@ -977,17 +847,14 @@ class MainActivity : AppCompatActivity() {
     }
     private fun downloadTreeItem(token:String,tree:android.net.Uri,parent:android.net.Uri,id:String){
         checkTransfer()
-        val info=driveJson(token,filePath(id)+"?fields=name,mimeType")
-        val name=info.getString("name")
-        val mime=info.optString("mimeType")
-        val folder=mime=="application/vnd.google-apps.folder"
-        val spec=if(folder)DownloadSpec(name,android.provider.DocumentsContract.Document.MIME_TYPE_DIR) else downloadSpec(name,mime)
-        val chosen=localDocumentName(tree,parent,spec.name,folder)
+        val item=Nextcloud.propfind(id,0).firstOrNull() ?: throw java.io.IOException("Elemento non disponibile.")
+        val spec=if(item.folder)DownloadSpec(item.name,android.provider.DocumentsContract.Document.MIME_TYPE_DIR)
+            else downloadSpec(item.name,item.mime)
+        val chosen=localDocumentName(tree,parent,spec.name,item.folder)
         val dest=android.provider.DocumentsContract.createDocument(contentResolver,parent,spec.mime,chosen)
             ?: throw java.io.IOException("Impossibile creare $chosen")
-        if(folder){
-            val children=findDriveFiles(token,"'"+queryLiteral(id)+"' in parents and trashed = false","id")
-            for(child in children)downloadTreeItem(token,tree,dest,child.getString("id"))
+        if(item.folder){
+            for(child in Nextcloud.listChildren(id))downloadTreeItem(token,tree,dest,child.path)
         }else{
             try{
                 val output=contentResolver.openOutputStream(dest,"w") ?: throw java.io.IOException("Impossibile scrivere $chosen")
@@ -1002,9 +869,9 @@ class MainActivity : AppCompatActivity() {
     private fun offlineItems():List<OfflineStore.Saved> = offlineAccount()?.let{OfflineStore.list(this,it)} ?: emptyList()
     private fun makeOffline(entries:List<Entry>){
         val email=accountLabel
-        if(email==null || accessToken==null){operationMessage("Offline","Collega un account Google Drive.");return}
+        if(email==null || accessToken==null){operationMessage("Offline","Collega un account Nextcloud.");return}
         if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Offline","Seleziona uno o più file o cartelle.");return}
-        if(!OfflineStore.allowed(this)){operationMessage("Offline","La rete attuale non è consentita dalle preferenze di sincronizzazione. Modificale in Impostazioni Drive.");return}
+        if(!OfflineStore.allowed(this)){operationMessage("Offline","La rete attuale non è consentita dalle preferenze di sincronizzazione. Modificale in Impostazioni Nextcloud.");return}
         confirmOperation("Disponibilità offline","Salvare "+entries.size+" elementi, incluse le sottocartelle? Le copie si aggiornano dal cloud; puoi importare modifiche locali da Disponibili offline."){
             runDriveOperation("Salvataggio offline",refresh=true,transfer=true){token->
                 var done=0
@@ -1017,7 +884,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun syncOfflineNow(){
         val email=accountLabel
-        if(email==null || accessToken==null){operationMessage("Sincronizza","Collega un account Google Drive.");return}
+        if(email==null || accessToken==null){operationMessage("Sincronizza","Collega un account Nextcloud.");return}
         if(!OfflineStore.allowed(this)){operationMessage("Sincronizza","Rete non consentita dalle preferenze di sincronizzazione.");return}
         if(offlineItems().isEmpty() && OfflineStore.pending(this,email).isEmpty()){operationMessage("Sincronizza","Nessun file disponibile offline.");return}
         runDriveOperation("Sincronizzazione offline",refresh=false,transfer=true){token->
@@ -1088,14 +955,7 @@ class MainActivity : AppCompatActivity() {
             editOfflineId=item.id;editOfflineEmail=email;editOfflineBase=item.modified;editNativeReplace=replace
             offlineEditPicker.launch(arrayOf(item.mime))
         }
-        val native=item.sourceMime in listOf("application/vnd.google-apps.document","application/vnd.google-apps.spreadsheet","application/vnd.google-apps.presentation")
-        if(native){
-            AlertDialog.Builder(this).setTitle("Aggiorna documento Google")
-                .setMessage("La conversione del file Office sostituisce l'intero contenuto del documento originale. Formattazione, commenti e funzioni avanzate potrebbero non essere conservati. SamDrive crea prima un backup in I miei file; se rileva un conflitto, carica una copia separata.")
-                .setPositiveButton("Aggiorna originale"){_,_->launch(true)}
-                .setNeutralButton("Crea copia"){_,_->launch(false)}
-                .setNegativeButton("Annulla",null).show()
-        }else launch(false)
+        launch(false)
     }
     private fun showOffline(parent:String?=null){
         val email=offlineAccount()
@@ -1142,7 +1002,7 @@ class MainActivity : AppCompatActivity() {
     private fun clearOffline(){
         val email=offlineAccount() ?: return
         if(OfflineStore.pending(this,email).isNotEmpty()){operationMessage("Offline","Sono presenti modifiche in attesa. Sincronizzale o annullale prima di cancellare le copie.");return}
-        confirmOperation("Cancella file offline","Rimuovere tutte le copie locali? I file originali su Google Drive non verranno modificati."){
+        confirmOperation("Cancella file offline","Rimuovere tutte le copie locali? I file originali su Nextcloud non verranno modificati."){
             if(offlineAccount()==email){
                 OfflineStore.cancel(this);OfflineStore.clear(this,email)
                 java.io.File(cacheDir,"offline-open").deleteRecursively()
@@ -1152,9 +1012,9 @@ class MainActivity : AppCompatActivity() {
     }
     private fun startDownload(entries:List<Entry>){
         val email=accountLabel
-        if(accessToken==null || email==null){operationMessage("Download","Collega un account Google Drive.");return}
+        if(accessToken==null || email==null){operationMessage("Download","Collega un account Nextcloud.");return}
         if(operationBusy)return
-        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Download","Seleziona file di Google Drive.");return}
+        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Download","Seleziona file di Nextcloud.");return}
         val entry=entries.singleOrNull()
         if(entry==null || entry.kind=="folder"){
             treeEntries=entries;treeAccount=email;treePicker.launch(null);return
@@ -1172,27 +1032,15 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var loadGeneration=0
     private val folderCounts=mutableMapOf<String,Int>()
     private fun fetchFolderCounts(token:String,email:String,generation:Int,entries:List<Entry>){
-        val ids=entries.filter{it.kind=="folder"}.mapNotNull{it.id}.distinct()
+        val ids=entries.filter{it.kind=="folder"}.mapNotNull{it.id}.filter{!it.startsWith("trash:")}.distinct()
         if(ids.isEmpty())return
         Thread{
-            for(batch in ids.chunked(12)){
+            for(id in ids){
                 if(generation!=loadGeneration || Thread.currentThread().isInterrupted)break
-                val counts=batch.associateWith{0}.toMutableMap()
-                val clause=batch.joinToString(" or "){"'"+queryLiteral(it)+"' in parents"}
-                val result=runCatching{
-                    val children=findDriveFiles(token,"trashed = false and ($clause)","id,parents")
-                    for(child in children){
-                        val parents=child.optJSONArray("parents") ?: continue
-                        for(i in 0 until parents.length()){
-                            val id=parents.optString(i)
-                            if(counts.containsKey(id))counts[id]=(counts[id]?:0)+1
-                        }
-                    }
-                    counts
-                }
-                if(result.isSuccess)runOnUiThread{
+                val count=runCatching{Nextcloud.listChildren(id).size}.getOrNull() ?: continue
+                runOnUiThread{
                     if(!isDestroyed && !isFinishing && generation==loadGeneration && accountLabel==email){
-                        folderCounts.putAll(result.getOrThrow())
+                        folderCounts[id]=count
                         if(!settingsOpen)updateFolderCountLabels()
                     }
                 }
@@ -1275,60 +1123,27 @@ class MainActivity : AppCompatActivity() {
         val generation=++loadGeneration
         val currentTab=tab
         val parent=folders.lastOrNull()?.id ?: "root"
-        val escaped=query.replace("\\","\\\\").replace("'","\\'")
-        val filter=if(globalSearch && query.isNotBlank())"trashed = false and name contains '$escaped'" else when(currentTab){0->"trashed = false and mimeType != 'application/vnd.google-apps.folder'";1->"trashed = false and starred = true";2->"trashed = false and sharedWithMe = true";4->TRASH_FILTER;else->"'$parent' in parents and trashed = false"}
+        val searchQuery=query
+        val searching=globalSearch && searchQuery.isNotBlank()
         filesLoading=true;filesError=null
         Thread {
             try{
-                val entries=mutableListOf<Entry>()
-                var page:String?=null
-                do{
-                    if(generation!=loadGeneration)return@Thread
-                    val uri=android.net.Uri.parse("https://www.googleapis.com/drive/v3/files").buildUpon()
-                        .appendQueryParameter("q",filter)
-                        .apply{if(currentTab==0)appendQueryParameter("orderBy","viewedByMeTime desc")}
-                        .appendQueryParameter("fields","nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,thumbnailLink,starred,resourceKey)")
-                        .appendQueryParameter("pageSize","100")
-                        .apply{page?.let{appendQueryParameter("pageToken",it)}}.build()
-                    val connection=java.net.URL(uri.toString()).openConnection() as java.net.HttpURLConnection
-                    val json=try{
-                        connection.connectTimeout=15000;connection.readTimeout=15000
-                        connection.setRequestProperty("Authorization","Bearer "+token)
-                        if(connection.responseCode==401)throw UnauthorizedToken()
-                        if(connection.responseCode!=200)throw java.io.IOException("HTTP "+connection.responseCode)
-                        org.json.JSONObject(connection.inputStream.bufferedReader().use{it.readText()})
-                    }finally{connection.disconnect()}
-                    val items=json.getJSONArray("files")
-                    for(i in 0 until items.length()){
-                        val item=items.getJSONObject(i)
-                        val mime=item.optString("mimeType")
-                        val kind=when{
-                            mime=="application/vnd.google-apps.folder"->"folder"
-                            mime.startsWith("image/")->"image"
-                            mime.startsWith("video/")->"video"
-                            mime.startsWith("audio/")->"audio"
-                            mime.startsWith("text/")->"text"
-                            mime=="application/pdf"->"pdf"
-                            mime.contains("spreadsheet") || mime.contains("excel")->"sheet"
-                            else->"doc"
-                        }
-                        val size=item.optString("size").toLongOrNull()
-                        val detail=when{
-                            kind=="folder"->"Cartella"
-                            size==null->"File Google Drive"
-                            size>=1073741824L->String.format(java.util.Locale.ITALY,"%.1f GB",size/1073741824.0)
-                            size>=1048576L->String.format(java.util.Locale.ITALY,"%.1f MB",size/1048576.0)
-                            size>=1024L->String.format(java.util.Locale.ITALY,"%.1f KB",size/1024.0)
-                            else->"$size B"
-                        }
-                        val modified=runCatching{java.time.Instant.parse(item.getString("modifiedTime")).toEpochMilli()}.getOrNull()
-                        entries.add(Entry(item.getString("name"),detail,kind,modified,item.getString("id"),size,item.optString("webViewLink"),item.optString("thumbnailLink"),mime,item.optBoolean("starred"),item.optString("resourceKey")))
-                    }
-                    page=json.optString("nextPageToken").takeIf{it.isNotBlank()}
-                }while(page!=null && currentTab!=0)
+                val items=when{
+                    searching->runCatching{Nextcloud.search(searchQuery,200,false)}
+                        .getOrElse{recursiveSearch(searchQuery)}
+                    currentTab==0->runCatching{Nextcloud.search("",50,true).filter{!it.folder}}
+                        .getOrElse{Nextcloud.listChildren("").filter{!it.folder}}
+                        .sortedByDescending{it.modified ?: 0L}.take(12)
+                    currentTab==1->Nextcloud.favorites()
+                    currentTab==2->sharedWithMe()
+                    currentTab==4->Nextcloud.trashItems()
+                    else->Nextcloud.listChildren(if(parent=="root")"" else parent)
+                }
+                if(generation!=loadGeneration)return@Thread
+                val entries=items.map{entryOf(it)}
                 runOnUiThread{
                     if(!isDestroyed && !isFinishing && generation==loadGeneration && accountLabel==email){
-                        realEntries=if(currentTab==0)entries.take(12) else entries;filesLoading=false;filesLoaded=true;listingCached=false
+                        realEntries=entries;filesLoading=false;filesLoaded=true;listingCached=false
                         selected.retainAll(realEntries.toSet())
                         if(cacheable)saveListing(email,scopeKey,realEntries)
                         if(!settingsOpen)render()
@@ -1339,18 +1154,47 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread{
                     if(!isDestroyed && !isFinishing && generation==loadGeneration && accountLabel==email){
                         filesLoading=false
-                        if(e is UnauthorizedToken && !retried && !connecting){
-                            filesRetryPending=true
-                            restoringSession=true
-                            retryExpiredToken(token)
-                        }else{
-                            filesError="Impossibile recuperare i file. Riprova."
-                            if(!settingsOpen)render()
-                        }
+                        filesError=e.message ?: "Impossibile recuperare i file. Riprova."
+                        if(!settingsOpen)render()
                     }
                 }
             }
         }.start()
+    }
+    private fun recursiveSearch(q:String):List<Nextcloud.Item>{
+        val found=mutableListOf<Nextcloud.Item>()
+        val queue=java.util.ArrayDeque<String>();queue.add("")
+        var visited=0
+        while(queue.isNotEmpty() && visited<3000 && found.size<200){
+            val dir=queue.poll() ?: break
+            for(item in Nextcloud.listChildren(dir)){
+                visited++
+                if(item.name.contains(q,true))found.add(item)
+                if(item.folder)queue.add(item.path)
+            }
+        }
+        return found
+    }
+    private fun sharedWithMe():List<Nextcloud.Item>{
+        val data=Nextcloud.ocs("GET",
+            "/ocs/v2.php/apps/files_sharing/api/v1/shares?shared_with_me=true").optJSONArray("data")
+            ?: return emptyList()
+        val items=mutableListOf<Nextcloud.Item>()
+        for(i in 0 until data.length()){
+            val share=data.optJSONObject(i) ?: continue
+            val target=share.optString("file_target").trim('/')
+            if(target.isBlank())continue
+            val folder=share.optString("item_type")=="folder"
+            val name=target.substringAfterLast('/')
+            items.add(Nextcloud.Item(
+                path=target,name=name,folder=folder,
+                mime=if(folder)"httpd/unix-directory" else Nextcloud.guessMime(name),
+                size=share.optLong("item_size",-1L).takeIf{it>=0},
+                modified=share.optLong("stime",0L).takeIf{it>0}?.times(1000),
+                etag="",favorite=false,fileId=share.optString("item_source"),
+                permissions="",ownerId=share.optString("uid_owner")))
+        }
+        return items
     }
     private var filesRetryPending=false
     private fun realFiles(body:LinearLayout){
@@ -1386,7 +1230,7 @@ class MainActivity : AppCompatActivity() {
     private fun button(s:String,run:()->Unit)=txt(s,16f,true,accent).apply{gravity=Gravity.CENTER;setPadding(dp(14),dp(12),dp(14),dp(12));isFocusable=true;setOnClickListener{run()}}
     private fun section(body:LinearLayout,s:String){body.addView(txt(s,20f,true).apply{setPadding(0,dp(22),0,dp(12))})}
     private fun panel()=col().apply{background=shape(card,24);setPadding(dp(16),dp(12),dp(16),dp(12))}
-    private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Drive").setMessage("Funzione non disponibile per questo elemento.").setPositiveButton("OK",null).show()}
+    private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Nextcloud").setMessage("Funzione non disponibile per questo elemento.").setPositiveButton("OK",null).show()}
     override fun onCreate(state:Bundle?){super.onCreate(state);Thread{val cutoff=System.currentTimeMillis()-24*60*60*1000L;cacheDir.listFiles()?.filter{it.name.startsWith("samdrive-preview-") || it.name.startsWith("samdrive-download-") || it.name.startsWith("offline-stage-")}?.filter{it.lastModified()<cutoff}?.forEach{it.delete()};java.io.File(cacheDir,"offline-open").listFiles()?.filter{it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}}.start();tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;editOfflineId=state?.getString("offline_edit_id");editOfflineEmail=state?.getString("offline_edit_email");editOfflineBase=state?.getString("offline_edit_base");editNativeReplace=state?.getBoolean("offline_edit_native")?:false;prepareListing();restoreSession();render()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putString("offline_edit_id",editOfflineId);out.putString("offline_edit_email",editOfflineEmail);out.putString("offline_edit_base",editOfflineBase);out.putBoolean("offline_edit_native",editNativeReplace);super.onSaveInstanceState(out)}
     private fun switch(i:Int){selecting=false;selected.clear();tab=i;folders.clear();query="";globalSearch=false;loadRootFiles();render()}
@@ -1417,14 +1261,11 @@ class MainActivity : AppCompatActivity() {
         if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)thumbnails.trimToSize(4*1024*1024)
     }
     private fun imageBitmap(url:String,token:String,max:Int):android.graphics.Bitmap? {
-        val parsed=java.net.URL(url)
-        val host=parsed.host.lowercase()
-        if(parsed.protocol!="https" || parsed.userInfo!=null || (parsed.port!=-1 && parsed.port!=443) || !(host=="www.googleapis.com" || host.endsWith(".googleusercontent.com")))return null
-        val c=parsed.openConnection() as java.net.HttpURLConnection
+        val server=Nextcloud.config?.server ?: return null
+        if(!url.startsWith(server+"/"))return null
+        val c=Nextcloud.connection(url)
         try{
-            c.instanceFollowRedirects=false
             c.connectTimeout=15000;c.readTimeout=20000
-            if(host=="www.googleapis.com")c.setRequestProperty("Authorization","Bearer "+token)
             if(c.responseCode!=200)return null
             val bytes=c.inputStream.use{input->val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(8192);var total=0;while(true){val n=input.read(buffer);if(n<0)break;total+=n;if(total>25*1024*1024)return null;out.write(buffer,0,n)};out.toByteArray()}
             val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
@@ -1488,8 +1329,8 @@ class MainActivity : AppCompatActivity() {
         thumbnailWaiters[key]=mutableListOf(ref)
         thumbnailPool.execute{
             val bitmap=readThumbnail(key) ?: if(token==null)null else runCatching{
-                val url="https://www.googleapis.com/drive/v3/files/"+android.net.Uri.encode(id)+"?alt=media"
-                (if(e.thumbnail.isBlank())null else imageBitmap(e.thumbnail,token,160)) ?: imageBitmap(url,token,160)
+                (if(e.thumbnail.isBlank())null else imageBitmap(e.thumbnail,token,160))
+                    ?: imageBitmap(Nextcloud.davUrl(id),token,160)
             }.getOrNull()?.also{if(OfflineStore.account(this)==email)writeThumbnail(key,it)}
             runOnUiThread{
                 val targets=thumbnailWaiters.remove(key) ?: emptyList()
@@ -1509,12 +1350,12 @@ class MainActivity : AppCompatActivity() {
             folders.add(e);tab=3;query="";globalSearch=false;loadRootFiles();render();return
         }
         when{
-            accessToken==null->operationMessage("Drive",if(connecting)"Connessione in corso. Riprova tra poco." else "Ricollega l’account per aprire il file, oppure usa una copia offline.")
+            accessToken==null->operationMessage("Nextcloud",if(connecting)"Connessione in corso. Riprova tra poco." else "Ricollega l’account per aprire il file, oppure usa una copia offline.")
             OfficePreview.supports(e.name)->officeViewer(e)
             e.kind=="image"->imageViewer(e)
-            e.mime=="application/pdf" || e.mime in setOf("application/vnd.google-apps.document","application/vnd.google-apps.spreadsheet","application/vnd.google-apps.presentation","application/vnd.google-apps.drawing")->pdfViewer(e)
+            e.mime=="application/pdf"->pdfViewer(e)
             e.mime.startsWith("video/") || e.mime.startsWith("audio/")->mediaViewer(e)
-            e.mime.startsWith("text/") || e.mime=="application/json" || e.mime=="application/xml" || e.mime=="application/vnd.google-apps.document"->textViewer(e)
+            e.mime.startsWith("text/") || e.mime=="application/json" || e.mime=="application/xml"->textViewer(e)
             else->AlertDialog.Builder(this).setTitle(e.name).setMessage("Anteprima interna non disponibile per questo formato. Puoi scaricare il file.").setPositiveButton("Scarica"){_,_->startDownload(listOf(e))}.setNegativeButton("Chiudi",null).show()
         }
     }
@@ -1616,7 +1457,7 @@ class MainActivity : AppCompatActivity() {
             title.text=e.name;count.text=(index+1).toString()+" / "+list.size
             image.showBitmap(null);status.text="Caricamento…";status.visibility=View.VISIBLE
             imagePool.execute{
-                val bitmap=runCatching{imageBitmap("https://www.googleapis.com/drive/v3/files/"+android.net.Uri.encode(e.id!!)+"?alt=media",token,2400)}.getOrNull()
+                val bitmap=runCatching{imageBitmap(Nextcloud.davUrl(e.id!!),token,2400)}.getOrNull()
                 runOnUiThread{
                     if(d.isShowing && gen==generation && accountLabel==email){
                         if(bitmap!=null){image.showBitmap(bitmap);status.visibility=View.GONE}
@@ -1634,11 +1475,10 @@ class MainActivity : AppCompatActivity() {
         load()
     }
     private fun previewFile(token:String,e:Entry,limit:Long):java.io.File{
-        val path=filePath(e.id!!)+(if(e.mime in setOf("application/vnd.google-apps.document","application/vnd.google-apps.spreadsheet","application/vnd.google-apps.presentation","application/vnd.google-apps.drawing"))"/export?mimeType=application%2Fpdf" else "?alt=media")
-        val conn=driveConnection(token,path)
+        val conn=ncConnection(Nextcloud.davUrl(e.id!!))
         val temp=java.io.File.createTempFile("samdrive-preview-",".tmp",cacheDir)
         try{
-            checkDriveResponse(conn)
+            Nextcloud.check(conn)
             if(conn.contentLengthLong>limit)throw java.io.IOException("File troppo grande per l'anteprima interna.")
             conn.inputStream.use{input->temp.outputStream().use{output->
                 val buffer=ByteArray(65536);var count=0L
@@ -1835,7 +1675,7 @@ class MainActivity : AppCompatActivity() {
         val t=col().apply{setPadding(dp(12),0,0,0);addView(txt(e.name,15f,true));addView(txt(e.detail,13f,false,muted))}
         r.addView(t,if(compact)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f));if(selecting)r.addView(selectionMark(e),LinearLayout.LayoutParams(dp(28),dp(28)));r.setOnClickListener{tapEntry(e)};r.setOnLongClickListener{toggleSelection(e);true};return r
     }
-    private fun empty(body:LinearLayout){val p=panel();p.addView(txt(accountLabel?:sessionPrefs.getString("account_email",null)?.let{if(connecting)"Connessione in corso…" else "$it · Da ricollegare"}?:"Nessun account collegato",19f,true));p.addView(txt(if(accountLabel==null)"Accedi a Google Drive per visualizzare i tuoi file." else "Account collegato.",14f,false,muted));p.addView(button(if(accountLabel==null)"Collega account Google" else "Gestisci account Google"){accountAction()});body.addView(p)}
+    private fun empty(body:LinearLayout){val p=panel();p.addView(txt(accountLabel?:sessionPrefs.getString("account_email",null)?.let{if(connecting)"Connessione in corso…" else "$it · Da ricollegare"}?:"Nessun account collegato",19f,true));p.addView(txt(if(accountLabel==null)"Accedi a Nextcloud per visualizzare i tuoi file." else "Account collegato.",14f,false,muted));p.addView(button(if(accountLabel==null)"Collega account Nextcloud" else "Gestisci account Nextcloud"){accountAction()});body.addView(p)}
     private class EntryHolder(val frame:LinearLayout):RecyclerView.ViewHolder(frame)
     private fun files(body:LinearLayout,items:List<Entry>){
         val filtered=if(globalSearch)items else items.filter{it.name.contains(query,true)}
@@ -1900,7 +1740,7 @@ class MainActivity : AppCompatActivity() {
         root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
         val scroll=ScrollView(this).apply{isFillViewport=true}
         val content=col()
-        scrollingHeader(scroll,content,"Impostazioni Drive",R.drawable.ic_nav_back,"Indietro",36f){settingsOpen=false;render()}
+        scrollingHeader(scroll,content,"Impostazioni Nextcloud",R.drawable.ic_nav_back,"Indietro",36f){settingsOpen=false;render()}
         val body=col().apply{setPadding(dp(12),dp(16),dp(12),dp(24))}
         content.addView(body)
         val spacer=View(this)
@@ -1921,7 +1761,7 @@ class MainActivity : AppCompatActivity() {
         }
         heading("Sincronizza")
         val sync=group()
-        item(sync,"Account Google",accountLabel?:"Nessun account collegato"){accountAction()}
+        item(sync,"Account Nextcloud",accountLabel?:"Nessun account collegato"){accountAction()}
         line(sync)
         item(sync,"Sincronizza usando",modes[prefs.getInt("sync_network",0).coerceIn(0,2)]){
             AlertDialog.Builder(this).setTitle("Sincronizza usando").setSingleChoiceItems(modes,prefs.getInt("sync_network",0)){d,i->prefs.edit().putInt("sync_network",i).apply();OfflineStore.cancel(this);OfflineStore.schedule(this);d.dismiss();settings()}.setNegativeButton("Annulla",null).show()
@@ -1958,7 +1798,7 @@ class MainActivity : AppCompatActivity() {
         line(local)
         item(local,"Modifiche offline", (offlineAccount()?.let{OfflineStore.pending(this,it).size} ?: 0).toString()+" in attesa · sincronizzazione bidirezionale"){showOffline()}
         line(local)
-        item(local,"Rimuovi copie offline","Non elimina gli originali su Google Drive"){clearOffline()}
+        item(local,"Rimuovi copie offline","Non elimina gli originali su Nextcloud"){clearOffline()}
         line(local)
         item(local,"Svuota cache anteprime",formatSize(thumbnailDisk().listFiles()?.sumOf{it.length()} ?: 0L)){
             confirmOperation("Svuota cache","Eliminare le miniature memorizzate? I file offline saranno conservati."){
@@ -1976,10 +1816,10 @@ class MainActivity : AppCompatActivity() {
         body.addView(local)
         heading("Informazioni")
         val info=group()
-        item(info,"Informazioni su Drive"){val version=packageManager.getPackageInfo(packageName,0);AlertDialog.Builder(this).setTitle("Drive").setMessage("Versione "+version.versionName+" · Build "+version.longVersionCode).setPositiveButton("OK",null).show()}
+        item(info,"Informazioni su SamDrive"){val version=packageManager.getPackageInfo(packageName,0);AlertDialog.Builder(this).setTitle("Nextcloud").setMessage("Versione "+version.versionName+" · Build "+version.longVersionCode).setPositiveButton("OK",null).show()}
         line(info)
         item(info,"Privacy","Dati e autorizzazioni"){
-            operationMessage("Privacy","SamDrive usa l'autorizzazione Google Drive per visualizzare e gestire i file, le cartelle e i permessi richiesti. Il token è mantenuto in memoria; l'indirizzo dell'account, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app. Le modifiche in attesa vengono sincronizzate con Google Drive secondo le preferenze di rete. Per i file compatibili viene aggiornato l’originale, conservando la revisione precedente; in caso di conflitto o formato non compatibile viene creata una copia separata. Per i documenti nativi Google, solo dopo conferma esplicita, la conversione può sostituire il contenuto originale; viene prima creata una copia di sicurezza su Drive. La scansione usa Google Play Services. Quando scegli un'app esterna, questa riceve solo il file o link condiviso. SamDrive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure revocare l'accesso dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
+            operationMessage("Privacy","SamDrive si collega al server Nextcloud che indichi tu, con nome utente e password o password app, per visualizzare e gestire file, cartelle e condivisioni. Le credenziali, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app; usa una password app revocabile dal tuo Nextcloud. Le modifiche in attesa vengono sincronizzate con il server secondo le preferenze di rete; in caso di conflitto viene creata una copia separata. La scansione usa Google Play Services. Quando scegli un'app esterna, questa riceve solo il file o link condiviso. SamDrive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure scollegare l'account dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
         }
         body.addView(info)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)
@@ -2132,7 +1972,7 @@ class MainActivity : AppCompatActivity() {
         window.decorView.systemUiVisibility=if(dark)0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val root=FrameLayout(this).apply{setBackgroundColor(bg);isFocusableInTouchMode=true;requestFocus()}
         root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
-        val pageTitle=if(globalSearch)"Ricerca" else if(tab==0)"Drive" else if(tab==3)folders.lastOrNull()?.name ?: "I miei file" else tabs[tab]
+        val pageTitle=if(globalSearch)"Ricerca" else if(tab==0)"Nextcloud" else if(tab==3)folders.lastOrNull()?.name ?: "I miei file" else tabs[tab]
         val scroll=ScrollView(this).apply{isFillViewport=true}
         refreshScroll=scroll
         val content=col()

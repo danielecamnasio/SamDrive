@@ -632,6 +632,10 @@ class MainActivity : AppCompatActivity() {
     private var uploadAccount:String?=null
     private var downloadEntry:Entry?=null
     private var downloadAccount:String?=null
+    private val voiceSearch=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()){result->
+        val spoken=result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
+        if(spoken.isNotBlank()){query=spoken;tab=3;folders.clear();globalSearch=true;loadRootFiles();render()}
+    }
     private val uploadPicker=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()){uris->
         val parent=uploadParent
         val email=uploadAccount
@@ -2044,13 +2048,14 @@ class MainActivity : AppCompatActivity() {
         if(selecting){root.addView(selectionBar(),FrameLayout.LayoutParams(-1,dp(64),Gravity.BOTTOM).apply{setMargins(dp(24),0,dp(24),dp(16))})}else run {
             val search=row().apply{
                 gravity=Gravity.CENTER_VERTICAL
-                background=shape(if(dark)0xe6333333.toInt() else 0xe6e6e6e6.toInt(),32)
-                setPadding(dp(20),0,dp(20),0)
+                background=shape(if(dark)0xf22e2e2e.toInt() else 0xf2e8e8e8.toInt(),36)
+                setPadding(dp(24),0,dp(14),0)
+                elevation=dp(2).toFloat()
 
-                addView(navIcon(R.drawable.ic_search,muted).apply{setPadding(dp(5),dp(5),dp(5),dp(5))},LinearLayout.LayoutParams(dp(36),-1))
+                addView(navIcon(R.drawable.ic_search,if(dark)0xffc9a689.toInt() else muted).apply{setPadding(dp(4),dp(4),dp(4),dp(4))},LinearLayout.LayoutParams(dp(34),-1))
                 addView(AppCompatEditText(this@MainActivity).apply {
                     hint="Cerca";setSingleLine(true);setTextColor(ink);setHintTextColor(muted)
-                    textSize=18f;background=null;setPadding(dp(8),0,0,0)
+                    textSize=20f;background=null;setPadding(dp(10),0,0,0)
                     imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
                     setOnEditorActionListener { _,action,_ ->
                         if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){
@@ -2060,9 +2065,20 @@ class MainActivity : AppCompatActivity() {
                         }else false
                     }
                 },LinearLayout.LayoutParams(0,-1,1f))
-
+                addView(navIcon(R.drawable.ic_mic,ink).apply{
+                    setPadding(dp(7),dp(7),dp(7),dp(7));contentDescription="Ricerca vocale"
+                    setOnClickListener{
+                        val intent=android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
+                            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE,"it-IT")
+                            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT,"Cerca in Drive")
+                        }
+                        runCatching{voiceSearch.launch(intent)}.onFailure{Toast.makeText(this@MainActivity,"Ricerca vocale non disponibile",Toast.LENGTH_SHORT).show()}
+                    }
+                },LinearLayout.LayoutParams(dp(44),-1))
             }
-            root.addView(search,FrameLayout.LayoutParams(-1,dp(56),Gravity.BOTTOM).apply{setMargins(dp(16),0,dp(16),dp(24))})
+            val searchWidth=(resources.displayMetrics.widthPixels*0.72f).toInt()
+            root.addView(search,FrameLayout.LayoutParams(searchWidth,dp(64),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply{bottomMargin=dp(20)})
         }
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)
         setContentView(root)

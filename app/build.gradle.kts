@@ -1,6 +1,6 @@
 plugins { id("com.android.application") }
 android { namespace = "it.drive.app"; compileSdk = 37
- defaultConfig { applicationId = "it.drive.app"; minSdk = 31; targetSdk = 35; versionCode = System.getenv("SAMDRIVE_VERSION_CODE")?.toIntOrNull() ?: 1; versionName = "1.1.6-next" }
+ defaultConfig { applicationId = "it.drive.app"; minSdk = 31; targetSdk = 35; versionCode = System.getenv("SAMDRIVE_VERSION_CODE")?.toIntOrNull() ?: 1; versionName = "1.1.7-next" }
  signingConfigs {
     if (System.getenv("KEYSTORE_PASSWORD") != null) {
         create("permanent") {
@@ -30,6 +30,7 @@ android { namespace = "it.drive.app"; compileSdk = 37
 dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("sesl.androidx.core:core:1.19.0+1.0.29-sesl9+rev6")
     implementation("sesl.androidx.appcompat:appcompat:1.8.0+1.0.38-sesl9+rev8")
     implementation("sesl.androidx.fragment:fragment:1.9.0+1.0.6-sesl9+rev2")

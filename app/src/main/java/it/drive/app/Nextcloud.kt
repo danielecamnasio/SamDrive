@@ -11,6 +11,12 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -125,15 +131,40 @@ internal object Nextcloud {
     fun webLink(fileId: String): String =
         if (fileId.isNotBlank()) cfg().server + "/f/" + Uri.encode(fileId) else cfg().server + "/apps/files/"
 
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(false).followSslRedirects(false).build()
+
+    /** HttpURLConnection-shaped wrapper over OkHttp, which accepts WebDAV methods. */
+    private class DavConnection(url: URL, private val method: String, private val client: OkHttpClient) : HttpURLConnection(url) {
+        private val headers = mutableMapOf<String, String>()
+        private val body = ByteArrayOutputStream()
+        private var response: okhttp3.Response? = null
+        override fun setRequestProperty(key: String, value: String) { headers[key] = value }
+        override fun getRequestProperty(key: String): String? = headers[key]
+        override fun getOutputStream(): java.io.OutputStream = body
+        private fun execute(): okhttp3.Response {
+            response?.let { return it }
+            val rb = if (method in listOf("GET", "HEAD")) null
+                else body.toByteArray().toRequestBody((headers["Content-Type"] ?: "application/octet-stream").toMediaType())
+            val req = Request.Builder().url(url).method(method, rb).apply {
+                headers.forEach { (k, v) -> if (!k.equals("Content-Type", true)) header(k, v) }
+            }.build()
+            val r = client.newCall(req).execute(); response = r; return r
+        }
+        override fun getResponseCode(): Int = execute().code
+        override fun getInputStream(): InputStream = execute().body!!.byteStream()
+        override fun getErrorStream(): InputStream? = execute().body?.byteStream()
+        override fun getContentLengthLong(): Long = execute().body?.contentLength() ?: -1
+        override fun getHeaderField(name: String?): String? = if (name == null) null else execute().header(name)
+        override fun connect() { execute() }
+        override fun disconnect() { response?.close() }
+        override fun usingProxy(): Boolean = false
+    }
+
     fun connection(url: String, method: String = "GET"): HttpURLConnection {
         val c = cfg()
-        return (URL(url).openConnection() as HttpURLConnection).apply {
-            val standard = method in listOf("GET","POST","PUT","DELETE","HEAD","OPTIONS","TRACE","PATCH")
-            requestMethod = if (standard) method else "POST"
-            if (!standard) setRequestProperty("X-HTTP-Method-Override", method)
-            connectTimeout = 20000
-            readTimeout = 60000
-            instanceFollowRedirects = false
+        return DavConnection(URL(url), method, client).apply {
             setRequestProperty("Authorization", c.basic)
             setRequestProperty("User-Agent", "Drive Nextcloud")
         }

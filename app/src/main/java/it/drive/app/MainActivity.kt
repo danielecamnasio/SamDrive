@@ -1864,14 +1864,14 @@ class MainActivity : AppCompatActivity() {
         header.addView(navIcon(R.drawable.ic_nav_settings,muted).apply{contentDescription="Impostazioni";setOnClickListener{d.dismiss();settings()}},LinearLayout.LayoutParams(dp(48),dp(48)))
         p.addView(header)
         p.addView(menuSeparator(),LinearLayout.LayoutParams(-1,dp(16)))
-        val entries=listOf("⌂" to "Home","☆" to "Speciali","♧" to "Condivisi","▱" to "I miei file","♲" to "Cestino")
-        entries.forEachIndexed{i,(symbol,label)->
+        val entries=listOf(Triple(0,R.drawable.ic_nav_home,"Home"),Triple(3,R.drawable.ic_nav_folder,"I miei file"),Triple(1,R.drawable.ic_nav_star,"Speciali"),Triple(2,R.drawable.ic_nav_share,"Condivisi"),Triple(4,R.drawable.ic_nav_trash,"Cestino"))
+        entries.forEach{(id,icon,label)->
             val item=row().apply{
                 setPadding(dp(14),0,dp(12),0)
-                if(i==tab)background=shape(if(dark)0xcc505050.toInt() else 0xccd5d5d5.toInt(),12)
-                addView(navIcon(listOf(R.drawable.ic_nav_home,R.drawable.ic_nav_star,R.drawable.ic_nav_share,R.drawable.ic_nav_folder,R.drawable.ic_nav_trash)[i],ink),LinearLayout.LayoutParams(dp(42),dp(56)))
-                addView(txt(label,19f,i==tab,ink),LinearLayout.LayoutParams(0,dp(56),1f))
-                setOnClickListener{d.dismiss();when(i){0,1,2,3,4->switch(i);else->notice()}}
+                if(id==tab)background=shape(if(dark)0xcc505050.toInt() else 0xccd5d5d5.toInt(),12)
+                addView(navIcon(icon,ink),LinearLayout.LayoutParams(dp(42),dp(56)))
+                addView(txt(label,19f,id==tab,ink),LinearLayout.LayoutParams(0,dp(56),1f))
+                setOnClickListener{d.dismiss();switch(id)}
             }
             p.addView(item)
         }
@@ -1973,7 +1973,9 @@ class MainActivity : AppCompatActivity() {
                 val ady=kotlin.math.abs(dy)
                 val quick=event.eventTime-gestureDownTime<600
                 val pullTrigger=pullEligible && dy>dp(90) && dy>adx*1.6f && refreshScroll?.scrollY==0
-                val target=tab+(if(dx<0)1 else -1)
+                val swipeOrder=listOf(0,3,1,2,4)
+                val swipeIndex=swipeOrder.indexOf(tab)+(if(dx<0)1 else -1)
+                val target=swipeOrder.getOrElse(swipeIndex){-1}
                 val swipeTrigger=swipeEligible && quick && !selecting && adx>dp(90) && adx>ady*1.6f && target in tabs.indices
                 pullEligible=false;swipeEligible=false
                 if(pullTrigger || swipeTrigger){
@@ -1999,7 +2001,7 @@ class MainActivity : AppCompatActivity() {
         window.decorView.systemUiVisibility=if(dark)0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val root=FrameLayout(this).apply{setBackgroundColor(bg);isFocusableInTouchMode=true;requestFocus()}
         root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
-        val pageTitle=if(globalSearch)"Ricerca" else if(tab==0)"Nextcloud" else if(tab==3)folders.lastOrNull()?.name ?: "I miei file" else tabs[tab]
+        val pageTitle=if(globalSearch)"Ricerca" else if(tab==0)"Drive" else if(tab==3)folders.lastOrNull()?.name ?: "I miei file" else tabs[tab]
         val scroll=ScrollView(this).apply{isFillViewport=true}
         refreshScroll=scroll
         val content=col()

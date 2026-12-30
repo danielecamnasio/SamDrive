@@ -1,6 +1,6 @@
 plugins { id("com.android.application") }
 android { namespace = "it.drive.app"; compileSdk = 37
- defaultConfig { applicationId = "it.drive.app"; minSdk = 31; targetSdk = 35; versionCode = System.getenv("SAMDRIVE_VERSION_CODE")?.toIntOrNull() ?: 1; versionName = "1.1.8-next" }
+ defaultConfig { applicationId = "it.drive.app"; minSdk = 31; targetSdk = 35; versionCode = System.getenv("SAMDRIVE_VERSION_CODE")?.toIntOrNull() ?: 1; versionName = "1.1.9-next" }
  signingConfigs {
     if (System.getenv("KEYSTORE_PASSWORD") != null) {
         create("permanent") {

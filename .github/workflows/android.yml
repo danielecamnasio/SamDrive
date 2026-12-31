@@ -1,7 +1,7 @@
 name: SamDrive personal APK
 on:
   push:
-    branches: [beta-google, beta-next, main]
+    branches: [beta-google, beta, main]
   workflow_dispatch:
 permissions:
   contents: read

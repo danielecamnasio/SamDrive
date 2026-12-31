@@ -1,4 +1,4 @@
-# Drive 1.1.10 — rilascio personale
+# Drive 2.0.0 — rilascio personale
 
 Prima versione stabile basata su Nextcloud. Sostituisce SamDrive 1.0.1, che usava Google Drive.
 

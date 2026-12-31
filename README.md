@@ -44,7 +44,7 @@ Chi arriva da SamDrive 1.0.1 può installare la nuova versione sopra la preceden
 - Nella schermata di accesso, l'icona dell'occhio mostra la password ma non la nasconde di nuovo.
 - I test automatici coprono le regole di sincronizzazione, non le chiamate a un server Nextcloud reale.
 
-Le note di ogni versione sono nella cartella [docs](docs), a partire dalla [1.1.10](docs/RELEASE-1.1.10.md).
+Le note di ogni versione sono nella cartella [docs](docs), a partire dalla [2.0.0](docs/RELEASE-2.0.0.md).
 
 ---
 

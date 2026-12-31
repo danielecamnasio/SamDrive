@@ -105,9 +105,11 @@ class MainActivity : AppCompatActivity() {
             passRow.addView(password,LinearLayout.LayoutParams(0,-2,1f))
             passRow.addView(txt("👁",20f).apply{setPadding(dp(12),dp(8),dp(4),dp(8));contentDescription="Mostra password"
                 setOnClickListener{
-                    val shown=password.inputType and android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD==0
+                    val shown=(password.inputType and android.text.InputType.TYPE_MASK_VARIATION)==
+                        android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                     password.inputType=android.text.InputType.TYPE_CLASS_TEXT or
                         if(shown)android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD else android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    contentDescription=if(shown)"Mostra password" else "Nascondi password"
                     password.setSelection(password.text?.length?:0)
                 }})
             addView(passRow)
@@ -807,15 +809,26 @@ class MainActivity : AppCompatActivity() {
         name=(forcedName ?: name).replace('/','_')
         val mime=(forcedMime ?: contentResolver.getType(uri) ?: "application/octet-stream").takeIf{!it.contains('\r') && !it.contains('\n')} ?: "application/octet-stream"
         val chosen=uniqueDriveName(token,parent,name)
-        val conn=ncConnection(Nextcloud.davUrl(joinPath(parent,chosen)),"PUT")
+        // The server needs the exact length up front. When the source app does not
+        // declare it, copy the file to disk first instead of holding it in memory.
+        var temp:java.io.File?=null
+        var conn:java.net.HttpURLConnection?=null
         try{
+            var total=size?.takeIf{it>0}
+            if(total==null){
+                val copy=java.io.File.createTempFile("drive-upload-",".tmp",cacheDir);temp=copy
+                (contentResolver.openInputStream(uri) ?: throw java.io.IOException("Impossibile leggere $name")).use{source->
+                    copy.outputStream().use{out->transferBytes(source,out,"Preparazione di "+name,null)}
+                }
+                total=copy.length()
+            }
+            val length=total
+            conn=ncConnection(Nextcloud.davUrl(joinPath(parent,chosen)),"PUT")
             conn.doOutput=true;conn.setRequestProperty("Content-Type",mime)
-            val knownSize=size
-            if(knownSize!=null)conn.setFixedLengthStreamingMode(knownSize) else conn.setChunkedStreamingMode(65536)
-            val input=contentResolver.openInputStream(uri) ?: throw java.io.IOException("Impossibile leggere $name")
-            input.use{source->conn.outputStream.use{out->transferBytes(source,out,name,size)}}
+            val input=temp?.inputStream() ?: contentResolver.openInputStream(uri) ?: throw java.io.IOException("Impossibile leggere $name")
+            input.use{source->Nextcloud.send(conn,length){out->transferBytes(source,out,name,length)}}
             Nextcloud.check(conn);runCatching{conn.inputStream.use{it.readBytes()}}
-        }finally{conn.disconnect()}
+        }finally{conn?.disconnect();temp?.delete()}
     }
     private data class DownloadSpec(val name:String,val mime:String)
     private fun downloadSpec(name:String,mime:String):DownloadSpec=

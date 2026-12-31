@@ -40,11 +40,10 @@ Chi arriva da SamDrive 1.0.1 può installare la nuova versione sopra la preceden
 
 ## Limiti noti
 
-- I file molto grandi possono non caricarsi, perché passano interamente dalla memoria del telefono.
-- Nella schermata di accesso, l'icona dell'occhio mostra la password ma non la nasconde di nuovo.
-- I test automatici coprono le regole di sincronizzazione, non le chiamate a un server Nextcloud reale.
+- La dimensione massima dei file caricati dipende dai limiti impostati sul server Nextcloud.
+- I test automatici coprono la sincronizzazione e l'invio dei file, non le chiamate a un server Nextcloud reale.
 
-Le note di ogni versione sono nella cartella [docs](docs), a partire dalla [2.0.0](docs/RELEASE-2.0.0.md).
+Le note di ogni versione sono nella cartella [docs](docs), a partire dalla [2.0.1](docs/RELEASE-2.0.1.md).
 
 ---
 

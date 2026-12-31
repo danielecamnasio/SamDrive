@@ -129,7 +129,7 @@ jobs:
           mkdir -p app/build/reports/security
           "$AAPT" dump badging "$APK" | tee app/build/reports/security/apk-badging.txt
           grep -q "package: name='it.drive.app'" app/build/reports/security/apk-badging.txt
-          grep -q "versionName='2.0.0'" app/build/reports/security/apk-badging.txt
+          grep -q "versionName='2.0.1'" app/build/reports/security/apk-badging.txt
           grep -q "^sdkVersion:'31'" app/build/reports/security/apk-badging.txt
           grep -q "^targetSdkVersion:'35'" app/build/reports/security/apk-badging.txt
           grep -q "versionCode='${GITHUB_RUN_NUMBER}'" app/build/reports/security/apk-badging.txt
@@ -151,11 +151,11 @@ jobs:
         run: rm -f samdrive.jks
       - uses: actions/upload-artifact@v4
         with:
-          name: Drive-2.0.0-personal
+          name: Drive-2.0.1-personal
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
-  publish-personal-2-0-0:
+  publish-personal-2-0-1:
     if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-24.04
@@ -164,7 +164,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Drive-2.0.0-personal
+          name: Drive-2.0.1-personal
           path: release
       - name: Publish verified APK in private repository
         env:
@@ -172,15 +172,15 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
-          if gh release view v2.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Version 2.0.0 already exists; preserving original release"
+          if gh release view v2.0.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Version 2.0.1 already exists; preserving original release"
             exit 0
           fi
           APK="$(find release -type f -name '*.apk' -print -quit)"
           test -f "$APK"
-          cp "$APK" Drive-2.0.0.apk
-          sha256sum Drive-2.0.0.apk > Drive-2.0.0.sha256
-          gh release create v2.0.0 Drive-2.0.0.apk Drive-2.0.0.sha256 \
+          cp "$APK" Drive-2.0.1.apk
+          sha256sum Drive-2.0.1.apk > Drive-2.0.1.sha256
+          gh release create v2.0.1 Drive-2.0.1.apk Drive-2.0.1.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Drive 2.0.0" \
-            --notes "Versione personale. APK release firmato, controlli CI superati. Nessuna distribuzione pubblica. Consultare docs/RELEASE-2.0.0.md per le limitazioni."
+            --title "Drive 2.0.1" \
+            --notes "Versione personale. APK release firmato, controlli CI superati. Nessuna distribuzione pubblica. Consultare docs/RELEASE-2.0.1.md per le limitazioni."

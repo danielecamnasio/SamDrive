@@ -283,8 +283,7 @@ internal object OfflineStore {
             conn.setRequestProperty("Content-Type",p.mime)
             latest.optString("headRevisionId").takeIf{it.isNotBlank()}
                 ?.let{conn.setRequestProperty("If-Match","\""+it+"\"")}
-            conn.setFixedLengthStreamingMode(p.file.length())
-            p.file.inputStream().use{source->conn.outputStream.use{out->
+            Nextcloud.send(conn,p.file.length()){out->p.file.inputStream().use{source->
                 val bytes=ByteArray(65536)
                 while(true){guard();val n=source.read(bytes);if(n<0)break;out.write(bytes,0,n)}
             }}
@@ -338,8 +337,7 @@ internal object OfflineStore {
             conn.doOutput=true
             conn.setRequestProperty("Content-Type",p.mime)
             conn.setRequestProperty("If-None-Match","*")
-            conn.setFixedLengthStreamingMode(p.file.length())
-            p.file.inputStream().use{source->conn.outputStream.use{out->
+            Nextcloud.send(conn,p.file.length()){out->p.file.inputStream().use{source->
                 val bytes=ByteArray(65536)
                 while(true){guard();val n=source.read(bytes);if(n<0)break;out.write(bytes,0,n)}
             }}

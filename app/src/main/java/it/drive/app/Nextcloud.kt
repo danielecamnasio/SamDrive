@@ -12,6 +12,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -135,22 +136,32 @@ internal object Nextcloud {
         .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).build()
 
+    /** Large uploads: slow networks and server-side processing need longer waits. */
+    private val uploadClient = client.newBuilder()
+        .writeTimeout(60, TimeUnit.SECONDS).readTimeout(5, TimeUnit.MINUTES).build()
+
     /** HttpURLConnection-shaped wrapper over OkHttp, which accepts WebDAV methods. */
     private class DavConnection(url: URL, private val method: String, private val client: OkHttpClient) : HttpURLConnection(url) {
         private val headers = mutableMapOf<String, String>()
         private val body = ByteArrayOutputStream()
-        private var response: okhttp3.Response? = null
+        private var stream: StreamBody? = null
+        @Volatile private var call: okhttp3.Call? = null
+        @Volatile private var response: okhttp3.Response? = null
+        fun stream(length: Long, writer: (java.io.OutputStream) -> Unit) {
+            stream = StreamBody(headers["Content-Type"]?.toMediaTypeOrNull(), length, writer)
+        }
         override fun setRequestProperty(key: String, value: String) { headers[key] = value }
         override fun getRequestProperty(key: String): String? = headers[key]
         override fun getOutputStream(): java.io.OutputStream = body
         private fun execute(): okhttp3.Response {
             response?.let { return it }
             val rb = if (method in listOf("GET", "HEAD")) null
-                else body.toByteArray().toRequestBody((headers["Content-Type"] ?: "application/octet-stream").toMediaType())
+                else stream ?: body.toByteArray().toRequestBody((headers["Content-Type"] ?: "application/octet-stream").toMediaType())
             val req = Request.Builder().url(url).method(method, rb).apply {
                 headers.forEach { (k, v) -> if (!k.equals("Content-Type", true)) header(k, v) }
             }.build()
-            val r = client.newCall(req).execute(); response = r; return r
+            val c = (if (stream != null) uploadClient else client).newCall(req); call = c
+            val r = c.execute(); response = r; return r
         }
         override fun getResponseCode(): Int = execute().code
         override fun getInputStream(): InputStream = execute().body!!.byteStream()
@@ -158,7 +169,7 @@ internal object Nextcloud {
         override fun getContentLengthLong(): Long = execute().body?.contentLength() ?: -1
         override fun getHeaderField(name: String?): String? = if (name == null) null else execute().header(name)
         override fun connect() { execute() }
-        override fun disconnect() { response?.close() }
+        override fun disconnect() { response?.close() ?: call?.cancel() }
         override fun usingProxy(): Boolean = false
     }
 
@@ -168,6 +179,12 @@ internal object Nextcloud {
             setRequestProperty("Authorization", c.basic)
             setRequestProperty("User-Agent", "Drive Nextcloud")
         }
+    }
+
+    /** Sends a body of known [length] while [writer] produces it, without keeping it in memory. */
+    fun send(conn: HttpURLConnection, length: Long, writer: (java.io.OutputStream) -> Unit) {
+        (conn as DavConnection).stream(length, writer)
+        conn.connect()
     }
 
     fun check(conn: HttpURLConnection) {

@@ -4,7 +4,7 @@
 
 # Drive
 
-App Nextcloud in salsa One UI
+Applicazione Cloud Drive per Android in grafica One UI per Nextcloud.
 
 ## Funzioni principali
 

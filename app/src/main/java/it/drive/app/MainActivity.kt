@@ -48,7 +48,7 @@ class MainActivity : AppCompatActivity() {
             if(!isFinishing && !isDestroyed){if(settingsOpen)settings() else render()}
             return
         }
-        if(!isFinishing && !isDestroyed) AlertDialog.Builder(this).setTitle("Nextcloud").setMessage(message).setPositiveButton("OK",null).show()
+        if(!isFinishing && !isDestroyed) AlertDialog.Builder(this).setTitle("Drive").setMessage(message).setPositiveButton("OK",null).show()
     }
     private fun connectNextcloud(cfg:Nextcloud.Config){
         if(connecting)return
@@ -58,7 +58,7 @@ class MainActivity : AppCompatActivity() {
         Thread{
             try{
                 val data=Nextcloud.ocs("GET","/ocs/v2.php/cloud/user").optJSONObject("data")
-                    ?: throw java.io.IOException("Risposta Nextcloud non valida.")
+                    ?: throw java.io.IOException("Risposta del server non valida.")
                 val quota=data.optJSONObject("quota")
                 val used=quota?.optLong("used",-1L)?.takeIf{it>=0}
                 val total=quota?.optLong("total",-1L)?.takeIf{it>0}
@@ -73,12 +73,12 @@ class MainActivity : AppCompatActivity() {
                         val retryFiles=filesRetryPending;filesRetryPending=false
                         loadRootFiles(retryFiles)
                         if(settingsOpen)settings() else render()
-                        if(!wasRestoring)Toast.makeText(this,"Account Nextcloud collegato",Toast.LENGTH_SHORT).show()
+                        if(!wasRestoring)Toast.makeText(this,"Account collegato",Toast.LENGTH_SHORT).show()
                     }
                 }
             }catch(e:Exception){
                 Nextcloud.config=previousConfig
-                runOnUiThread{if(!isFinishing && !isDestroyed)connectionError(e.message?:"Accesso a Nextcloud non riuscito. Riprova.")}
+                runOnUiThread{if(!isFinishing && !isDestroyed)connectionError(e.message?:"Accesso a Drive non riuscito. Riprova.")}
             }
         }.start()
     }
@@ -99,7 +99,7 @@ class MainActivity : AppCompatActivity() {
         }
         val body=col().apply{
             setPadding(dp(20),dp(8),dp(20),dp(12))
-            addView(txt("Collega il tuo server Nextcloud. Consigliata una password app creata nelle impostazioni Nextcloud.",14f,false,muted))
+            addView(txt("Collega il tuo server. Consigliata una password app creata nelle impostazioni di sicurezza del server.",14f,false,muted))
             addView(server);addView(user)
             val passRow=row()
             passRow.addView(password,LinearLayout.LayoutParams(0,-2,1f))
@@ -115,7 +115,7 @@ class MainActivity : AppCompatActivity() {
                 }},LinearLayout.LayoutParams(dp(48),dp(48)))
             addView(passRow)
         }
-        val d=AlertDialog.Builder(this).setTitle("Account Nextcloud").setView(body)
+        val d=AlertDialog.Builder(this).setTitle("Account").setView(body)
             .setNegativeButton("Annulla",null).setPositiveButton("Collega",null).show()
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val normalized=Nextcloud.normalizeServer(server.text.toString())
@@ -142,11 +142,11 @@ class MainActivity : AppCompatActivity() {
         query="";folders.clear();globalSearch=false;quotaText="Spazio non disponibile";quotaPercent=0
         thumbnails.evictAll();folderCounts.clear();loadGeneration++;realEntries=emptyList();filesLoaded=false;filesLoading=false;filesError=null;filesRetryPending=false
         if(settingsOpen)settings() else render()
-        Toast.makeText(this,"Account Nextcloud scollegato",Toast.LENGTH_SHORT).show()
+        Toast.makeText(this,"Account scollegato",Toast.LENGTH_SHORT).show()
     }
     private fun confirmDisconnect(){
         AlertDialog.Builder(this).setTitle("Disconnetti account")
-            .setMessage("Vuoi scollegare l’account Nextcloud da Drive? Le copie offline locali verranno rimosse; i file sul server non verranno eliminati.")
+            .setMessage("Vuoi scollegare l’account da Drive? Le copie offline locali verranno rimosse; i file sul server non verranno eliminati.")
             .setPositiveButton("Disconnetti"){_,_->disconnectNextcloud()}
             .setNegativeButton("Annulla",null).show()
     }
@@ -155,13 +155,13 @@ class MainActivity : AppCompatActivity() {
         if(accountLabel==null){
             val saved=Nextcloud.load(this)
             if(saved==null){showLoginDialog();return}
-            AlertDialog.Builder(this).setTitle("Account Nextcloud").setMessage(saved.label+"\n"+saved.server)
+            AlertDialog.Builder(this).setTitle("Account").setMessage(saved.label+"\n"+saved.server)
                 .setPositiveButton("Ricollega"){_,_->restoringSession=false;connectNextcloud(saved)}
                 .setNeutralButton("Modifica"){_,_->showLoginDialog()}
                 .setNegativeButton("Annulla",null).show()
             return
         }
-        AlertDialog.Builder(this).setTitle("Account Nextcloud")
+        AlertDialog.Builder(this).setTitle("Account")
             .setMessage(accountLabel+"\n"+(Nextcloud.config?.server.orEmpty()))
             .setPositiveButton("Disconnetti"){_,_->confirmDisconnect()}
             .setNeutralButton("Modifica"){_,_->showLoginDialog()}
@@ -202,8 +202,8 @@ class MainActivity : AppCompatActivity() {
     }
     private fun selectionAction(i:Int){
         val entries=selected.toList()
-        if(accessToken==null || accountLabel==null){operationMessage("Nextcloud",if(connecting)"Connessione in corso." else "Ricollega l’account Nextcloud.");return}
-        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Nextcloud","Seleziona file di un account collegato.");return}
+        if(accessToken==null || accountLabel==null){operationMessage("Drive",if(connecting)"Connessione in corso." else "Ricollega l’account.");return}
+        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Drive","Seleziona file di un account collegato.");return}
         if(tab==4){
             when(i){
                 0->confirmOperation("Ripristina","Ripristinare "+entries.size+" elementi dal cestino?"){setTrashed(entries,false)}
@@ -232,13 +232,13 @@ class MainActivity : AppCompatActivity() {
     }
     private fun driveLink(e:Entry):String=Nextcloud.webLink(e.resourceKey)
     private fun shareEntries(entries:List<Entry>){
-        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Condividi","Seleziona file di Nextcloud.");return}
+        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Condividi","Seleziona file di Drive.");return}
         sheet("Condividi",listOf("Copia link","Condividi tramite Android","Invita tramite email","Gestisci accesso")){choice->
             when(choice){
                 0->{
                     val text=entries.joinToString("\n"){driveLink(it)}
                     val clipboard=getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link Nextcloud",text))
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link Drive",text))
                     Toast.makeText(this,"Link copiati. Le autorizzazioni non sono cambiate.",Toast.LENGTH_SHORT).show()
                 }
                 1->{
@@ -289,7 +289,7 @@ class MainActivity : AppCompatActivity() {
     private fun <T> sharingRequest(title:String,work:(String)->T,success:(T)->Unit){
         val token=accessToken
         val email=accountLabel
-        if(token==null || email==null){operationMessage(title,"Collega un account Nextcloud.");return}
+        if(token==null || email==null){operationMessage(title,"Collega un account.");return}
         if(operationBusy)return
         operationBusy=true
         val progress=AlertDialog.Builder(this).setTitle(title).setMessage("Operazione in corso…").setCancelable(false).show()
@@ -386,13 +386,13 @@ class MainActivity : AppCompatActivity() {
             else if(public.none{it.inherited}){
                 body.addView(button("Modifica accesso tramite link"){d.dismiss();changeGeneralAccess(e,public,email){reopen()}})
                 body.addView(button("Limita accesso"){d.dismiss();confirmOperation("Limita accesso","Rimuovere l'accesso a chiunque abbia il link? Gli accessi individuali restano invariati."){
-                    if(accountLabel!=email){operationMessage("Nextcloud","Account cambiato.");return@confirmOperation}
+                    if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
                     sharingRequest("Limita accesso",{token->for(p in public)Nextcloud.ocs("DELETE","/ocs/v2.php/apps/files_sharing/api/v1/shares/"+android.net.Uri.encode(p.id));Unit}){reopen()}
                 }})
             }else body.addView(txt("L'accesso pubblico è ereditato. Modificalo nella cartella di origine.",14f,false,muted))
         }
         body.addView(button("Copia link"){
-            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Link Nextcloud",public.firstOrNull{it.url.isNotBlank()}?.url ?: driveLink(e)))
+            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Link Drive",public.firstOrNull{it.url.isNotBlank()}?.url ?: driveLink(e)))
             Toast.makeText(this,"Link copiato",Toast.LENGTH_SHORT).show()
         })
         d.show()
@@ -402,10 +402,10 @@ class MainActivity : AppCompatActivity() {
         val options=shareRoleLabels.toList()+listOf("Rimuovi accesso")
         AlertDialog.Builder(this).setTitle(p.label).setItems(options.toTypedArray()){_,i->
             if(i==3)confirmOperation("Rimuovi accesso","Revocare l'accesso a "+p.label+"?"){
-                if(accountLabel!=email){operationMessage("Nextcloud","Account cambiato.");return@confirmOperation}
+                if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
                 sharingRequest("Rimuovi accesso",{token->Nextcloud.ocs("DELETE","/ocs/v2.php/apps/files_sharing/api/v1/shares/"+android.net.Uri.encode(p.id))}){after()}
             }else if(shareRoles[i]!=p.role)confirmOperation("Modifica accesso","Assegnare a "+p.label+" il ruolo "+shareRoleLabels[i]+"?"){
-                if(accountLabel!=email){operationMessage("Nextcloud","Account cambiato.");return@confirmOperation}
+                if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
                 sharingRequest("Modifica accesso",{token->Nextcloud.ocs("PUT","/ocs/v2.php/apps/files_sharing/api/v1/shares/"+android.net.Uri.encode(p.id),mapOf("permissions" to sharePermissions(shareRoles[i],e.kind=="folder").toString()))}){after()}
             }else after()
         }.setNegativeButton("Annulla"){_,_->after()}.show()
@@ -414,7 +414,7 @@ class MainActivity : AppCompatActivity() {
         if(public.any{it.inherited})return
         AlertDialog.Builder(this).setTitle("Chiunque abbia il link").setItems(shareRoleLabels){_,i->
             confirmOperation("Conferma accesso tramite link","Chiunque ottenga il link potrà accedere come "+shareRoleLabels[i]+", anche senza invito personale. Continuare?"){
-                if(accountLabel!=email){operationMessage("Nextcloud","Account cambiato.");return@confirmOperation}
+                if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
                 sharingRequest("Accesso tramite link",{token->
                     val existing=listPermissions(token,e).filter{it.type=="anyone"}
                     val permissions=sharePermissions(shareRoles[i],e.kind=="folder").toString()
@@ -455,7 +455,7 @@ class MainActivity : AppCompatActivity() {
             item.mime.contains("spreadsheet") || item.mime.contains("excel")->"sheet"
             else->"doc"
         }
-        val detail=if(item.folder)"Cartella" else item.size?.let{formatSize(it)} ?: "File Nextcloud"
+        val detail=if(item.folder)"Cartella" else item.size?.let{formatSize(it)} ?: "File di Drive"
         val id=if(item.trashName.isNotBlank())"trash:"+item.trashName else item.path
         return Entry(item.name,detail,kind,item.modified,id,item.size,
             Nextcloud.webLink(item.fileId),
@@ -479,7 +479,7 @@ class MainActivity : AppCompatActivity() {
         Nextcloud.simple("DELETE",Nextcloud.trashUrl(e.id!!.removePrefix("trash:")))
     }
     private fun emptyTrash(){
-        confirmOperation("Svuota cestino","Eliminare definitivamente tutti i file nel cestino Nextcloud? L'operazione è irreversibile."){
+        confirmOperation("Svuota cestino","Eliminare definitivamente tutti i file nel cestino di Drive? L'operazione è irreversibile."){
             runDriveOperation("Svuota cestino",onSuccess={
                 accountLabel?.let{email->saveListing(email,OfflineStore.key(email+"\n4\nroot\n"),emptyList())}
                 if(tab==4 && !globalSearch){realEntries=emptyList();visibleEntries=emptyList();listingCached=false;filesLoaded=true;folderCounts.clear()}
@@ -487,7 +487,7 @@ class MainActivity : AppCompatActivity() {
                 Nextcloud.simple("DELETE",Nextcloud.trashUrl())
                 var remaining=Nextcloud.trashItems().size
                 repeat(2){if(remaining>0){Thread.sleep(500);remaining=Nextcloud.trashItems().size}}
-                if(remaining>0)throw java.io.IOException("Nextcloud segnala ancora $remaining elementi nel cestino. Aggiorna l’elenco e riprova.")
+                if(remaining>0)throw java.io.IOException("Il server segnala ancora $remaining elementi nel cestino. Aggiorna l’elenco e riprova.")
                 "Cestino svuotato"
             }
         }
@@ -516,7 +516,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun chooseDestination(entries:List<Entry>,copy:Boolean){
         val email=accountLabel
-        if(email==null || accessToken==null){operationMessage("Nextcloud","Collega un account Nextcloud.");return}
+        if(email==null || accessToken==null){operationMessage("Drive","Collega un account.");return}
         val chain=mutableListOf("root" to "I miei file")
         val box=col().apply{setPadding(dp(16),dp(8),dp(16),dp(8))}
         val heading=txt("I miei file",15f,true)
@@ -552,7 +552,7 @@ class MainActivity : AppCompatActivity() {
         }
         choose.setOnClickListener{
             val parent=chain.last().first
-            if(accountLabel!=email){dialog.dismiss();operationMessage("Nextcloud","Account cambiato.");return@setOnClickListener}
+            if(accountLabel!=email){dialog.dismiss();operationMessage("Drive","Account cambiato.");return@setOnClickListener}
             dialog.dismiss()
             mutateEntries(if(copy)"Copia" else "Spostamento",entries){token,e->
                 val id=e.id!!
@@ -658,7 +658,7 @@ class MainActivity : AppCompatActivity() {
     private fun runDriveOperation(title:String,refresh:Boolean=true,transfer:Boolean=false,onSuccess:(()->Unit)?=null,work:(String)->String){
         val token=accessToken
         val email=accountLabel
-        if(token==null || email==null){operationMessage(title,"Collega un account Nextcloud.");return}
+        if(token==null || email==null){operationMessage(title,"Collega un account.");return}
         if(operationBusy)return
         operationBusy=true
         val state=if(transfer)TransferState() else null
@@ -701,7 +701,7 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
     private fun createFolder(){
-        if(accessToken==null){operationMessage("Nuova cartella","Collega un account Nextcloud.");return}
+        if(accessToken==null){operationMessage("Nuova cartella","Collega un account.");return}
         val parent=folders.lastOrNull()?.id ?: "root"
         val input=AppCompatEditText(this).apply{hint="Nome cartella";isSingleLine=true}
         val box=col().apply{setPadding(dp(24),0,dp(24),0);addView(input)}
@@ -730,14 +730,14 @@ class MainActivity : AppCompatActivity() {
                 val name="Scansione "+java.text.SimpleDateFormat("yyyy-MM-dd HH-mm-ss",java.util.Locale.ITALY).format(java.util.Date())+".pdf"
                 runDriveOperation("Caricamento scansione",transfer=true){token->
                     uploadDocument(token,parent,pdf.uri,name,"application/pdf")
-                    "Scansione salvata su Nextcloud"
+                    "Scansione salvata su Drive"
                 }
             }
         }
     }
     private fun startScan(){
         val email=accountLabel
-        if(email==null || accessToken==null){operationMessage("Scansiona","Collega un account Nextcloud.");return}
+        if(email==null || accessToken==null){operationMessage("Scansiona","Collega un account.");return}
         if(operationBusy)return
         scanAccount=email;scanParent=folders.lastOrNull()?.id ?: "root"
         val options=com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.Builder()
@@ -755,7 +755,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun startUpload(){
         val email=accountLabel
-        if(accessToken==null || email==null){operationMessage("Caricamento","Collega un account Nextcloud.");return}
+        if(accessToken==null || email==null){operationMessage("Caricamento","Collega un account.");return}
         if(operationBusy)return
         uploadParent=folders.lastOrNull()?.id ?: "root";uploadAccount=email
         uploadPicker.launch(arrayOf("*/*"))
@@ -859,9 +859,9 @@ class MainActivity : AppCompatActivity() {
     private fun offlineItems():List<OfflineStore.Saved> = offlineAccount()?.let{OfflineStore.list(this,it)} ?: emptyList()
     private fun makeOffline(entries:List<Entry>){
         val email=accountLabel
-        if(email==null || accessToken==null){operationMessage("Offline","Collega un account Nextcloud.");return}
+        if(email==null || accessToken==null){operationMessage("Offline","Collega un account.");return}
         if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Offline","Seleziona uno o più file o cartelle.");return}
-        if(!OfflineStore.allowed(this)){operationMessage("Offline","La rete attuale non è consentita dalle preferenze di sincronizzazione. Modificale in Impostazioni Nextcloud.");return}
+        if(!OfflineStore.allowed(this)){operationMessage("Offline","La rete attuale non è consentita dalle preferenze di sincronizzazione. Modificale in Impostazioni.");return}
         confirmOperation("Disponibilità offline","Salvare "+entries.size+" elementi, incluse le sottocartelle? Le copie si aggiornano dal cloud; puoi importare modifiche locali da Disponibili offline."){
             runDriveOperation("Salvataggio offline",refresh=true,transfer=true){token->
                 var done=0
@@ -874,7 +874,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun syncOfflineNow(){
         val email=accountLabel
-        if(email==null || accessToken==null){operationMessage("Sincronizza","Collega un account Nextcloud.");return}
+        if(email==null || accessToken==null){operationMessage("Sincronizza","Collega un account.");return}
         if(!OfflineStore.allowed(this)){operationMessage("Sincronizza","Rete non consentita dalle preferenze di sincronizzazione.");return}
         if(offlineItems().isEmpty() && OfflineStore.pending(this,email).isEmpty()){operationMessage("Sincronizza","Nessun file disponibile offline.");return}
         runDriveOperation("Sincronizzazione offline",refresh=false,transfer=true){token->
@@ -949,7 +949,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun showOffline(parent:String?=null){
         val email=offlineAccount()
-        if(email==null){operationMessage("Offline","Nessun account collegato.");return}
+        if(email==null){operationMessage("Offline","Accedi a Drive per visualizzare i tuoi file.");return}
         val all=OfflineStore.list(this,email)
         val pending=OfflineStore.pending(this,email)
         val ids=all.map{it.id}.toHashSet()
@@ -993,7 +993,7 @@ class MainActivity : AppCompatActivity() {
     private fun clearOffline(){
         val email=offlineAccount() ?: return
         if(OfflineStore.pending(this,email).isNotEmpty()){operationMessage("Offline","Sono presenti modifiche in attesa. Sincronizzale o annullale prima di cancellare le copie.");return}
-        confirmOperation("Cancella file offline","Rimuovere tutte le copie locali? I file originali su Nextcloud non verranno modificati."){
+        confirmOperation("Cancella file offline","Rimuovere tutte le copie locali? I file originali su Drive non verranno modificati."){
             if(offlineAccount()==email){
                 OfflineStore.cancel(this);OfflineStore.clear(this,email)
                 java.io.File(cacheDir,"offline-open").deleteRecursively()
@@ -1003,9 +1003,9 @@ class MainActivity : AppCompatActivity() {
     }
     private fun startDownload(entries:List<Entry>){
         val email=accountLabel
-        if(accessToken==null || email==null){operationMessage("Download","Collega un account Nextcloud.");return}
+        if(accessToken==null || email==null){operationMessage("Download","Collega un account.");return}
         if(operationBusy)return
-        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Download","Seleziona file di Nextcloud.");return}
+        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Download","Seleziona file di Drive.");return}
         val entry=entries.singleOrNull()
         if(entry==null || entry.kind=="folder"){
             treeEntries=entries;treeAccount=email;treePicker.launch(null);return
@@ -1221,7 +1221,7 @@ class MainActivity : AppCompatActivity() {
     private fun button(s:String,run:()->Unit)=txt(s,16f,true,accent).apply{gravity=Gravity.CENTER;setPadding(dp(14),dp(12),dp(14),dp(12));isFocusable=true;setOnClickListener{run()}}
     private fun section(body:LinearLayout,s:String){body.addView(txt(s,20f,true).apply{setPadding(0,dp(22),0,dp(12))})}
     private fun panel()=col().apply{background=shape(card,24);setPadding(dp(16),dp(12),dp(16),dp(12))}
-    private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Nextcloud").setMessage("Funzione non disponibile per questo elemento.").setPositiveButton("OK",null).show()}
+    private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Drive").setMessage("Funzione non disponibile per questo elemento.").setPositiveButton("OK",null).show()}
     override fun onCreate(state:Bundle?){super.onCreate(state);Thread{val cutoff=System.currentTimeMillis()-24*60*60*1000L;cacheDir.listFiles()?.filter{it.name.startsWith("drive-preview-") || it.name.startsWith("drive-download-") || it.name.startsWith("offline-stage-")}?.filter{it.lastModified()<cutoff}?.forEach{it.delete()};java.io.File(cacheDir,"offline-open").listFiles()?.filter{it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}}.start();tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;editOfflineId=state?.getString("offline_edit_id");editOfflineEmail=state?.getString("offline_edit_email");editOfflineBase=state?.getString("offline_edit_base");editNativeReplace=state?.getBoolean("offline_edit_native")?:false;prepareListing();restoreSession();render()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putString("offline_edit_id",editOfflineId);out.putString("offline_edit_email",editOfflineEmail);out.putString("offline_edit_base",editOfflineBase);out.putBoolean("offline_edit_native",editNativeReplace);super.onSaveInstanceState(out)}
     private fun switch(i:Int){selecting=false;selected.clear();tab=i;folders.clear();query="";globalSearch=false;loadRootFiles();render()}
@@ -1368,7 +1368,7 @@ class MainActivity : AppCompatActivity() {
             folders.add(e);tab=3;query="";globalSearch=false;loadRootFiles();render();return
         }
         when{
-            accessToken==null->operationMessage("Nextcloud",if(connecting)"Connessione in corso. Riprova tra poco." else "Ricollega l’account per aprire il file, oppure usa una copia offline.")
+            accessToken==null->operationMessage("Drive",if(connecting)"Connessione in corso. Riprova tra poco." else "Ricollega l’account per aprire il file, oppure usa una copia offline.")
             OfficePreview.supports(e.name)->officeViewer(e)
             e.kind=="image"->imageViewer(e)
             e.mime=="application/pdf"->pdfViewer(e)
@@ -1700,7 +1700,16 @@ class MainActivity : AppCompatActivity() {
         val t=col().apply{setPadding(dp(12),0,0,0);addView(txt(e.name,15f,true));addView(txt(e.detail,13f,false,muted))}
         r.addView(t,if(compact)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f));if(selecting)r.addView(selectionMark(e),LinearLayout.LayoutParams(dp(28),dp(28)));r.setOnClickListener{tapEntry(e)};r.setOnLongClickListener{toggleSelection(e);true};return r
     }
-    private fun empty(body:LinearLayout){val p=panel();p.addView(txt(accountLabel?:sessionPrefs.getString("account_email",null)?.let{if(connecting)"Connessione in corso…" else "$it · Da ricollegare"}?:"Nessun account collegato",19f,true));p.addView(txt(if(accountLabel==null)"Accedi a Nextcloud per visualizzare i tuoi file." else "Account collegato.",14f,false,muted));p.addView(button(if(accountLabel==null)"Collega account Nextcloud" else "Gestisci account Nextcloud"){accountAction()});body.addView(p)}
+    private fun empty(body:LinearLayout){
+        val p=panel()
+        val access="Accedi a Drive per visualizzare i tuoi file"
+        val saved=sessionPrefs.getString("account_email",null)
+        p.addView(txt(accountLabel?:saved?.let{if(connecting)"Connessione in corso…" else "$it · Da ricollegare"}?:access,19f,true))
+        if(accountLabel!=null)p.addView(txt("Account collegato.",14f,false,muted))
+        else if(saved!=null)p.addView(txt("$access.",14f,false,muted))
+        p.addView(button(if(accountLabel==null)"Collega account" else "Gestisci account"){accountAction()})
+        body.addView(p)
+    }
     private class EntryHolder(val frame:LinearLayout):RecyclerView.ViewHolder(frame)
     private fun files(body:LinearLayout,items:List<Entry>){
         val filtered=if(globalSearch)items else items.filter{it.name.contains(query,true)}
@@ -1786,7 +1795,7 @@ class MainActivity : AppCompatActivity() {
         root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
         val scroll=ScrollView(this).apply{isFillViewport=true}
         val content=col()
-        scrollingHeader(scroll,content,"Impostazioni Nextcloud",R.drawable.ic_nav_back,"Indietro",36f){settingsOpen=false;render()}
+        scrollingHeader(scroll,content,"Impostazioni",R.drawable.ic_nav_back,"Indietro",36f){settingsOpen=false;render()}
         val body=col().apply{setPadding(dp(12),dp(16),dp(12),dp(24))}
         content.addView(body)
         val spacer=View(this)
@@ -1807,7 +1816,7 @@ class MainActivity : AppCompatActivity() {
         }
         heading("Sincronizza")
         val sync=group()
-        item(sync,"Account Nextcloud",accountLabel?:"Nessun account collegato"){accountAction()}
+        item(sync,"Account",accountLabel?:"Collega account"){accountAction()}
         line(sync)
         item(sync,"Sincronizza usando",modes[prefs.getInt("sync_network",0).coerceIn(0,2)]){
             AlertDialog.Builder(this).setTitle("Sincronizza usando").setSingleChoiceItems(modes,prefs.getInt("sync_network",0)){d,i->prefs.edit().putInt("sync_network",i).apply();OfflineStore.cancel(this);OfflineStore.schedule(this);d.dismiss();settings()}.setNegativeButton("Annulla",null).show()
@@ -1844,7 +1853,7 @@ class MainActivity : AppCompatActivity() {
         line(local)
         item(local,"Modifiche offline", (offlineAccount()?.let{OfflineStore.pending(this,it).size} ?: 0).toString()+" in attesa · sincronizzazione bidirezionale"){showOffline()}
         line(local)
-        item(local,"Rimuovi copie offline","Non elimina gli originali su Nextcloud"){clearOffline()}
+        item(local,"Rimuovi copie offline","Non elimina gli originali su Drive"){clearOffline()}
         line(local)
         item(local,"Svuota cache anteprime",formatSize(thumbnailDisk().listFiles()?.sumOf{it.length()} ?: 0L)){
             confirmOperation("Svuota cache","Eliminare le miniature memorizzate? I file offline saranno conservati."){
@@ -1862,10 +1871,10 @@ class MainActivity : AppCompatActivity() {
         body.addView(local)
         heading("Informazioni")
         val info=group()
-        item(info,"Informazioni su Drive"){val version=packageManager.getPackageInfo(packageName,0);AlertDialog.Builder(this).setTitle("Nextcloud").setMessage("Versione "+version.versionName+" · Build "+version.longVersionCode).setPositiveButton("OK",null).show()}
+        item(info,"Informazioni su Drive"){val version=packageManager.getPackageInfo(packageName,0);AlertDialog.Builder(this).setTitle("Drive").setMessage("Versione "+version.versionName+" · Build "+version.longVersionCode).setPositiveButton("OK",null).show()}
         line(info)
         item(info,"Privacy","Dati e autorizzazioni"){
-            operationMessage("Privacy","Drive si collega al server Nextcloud che indichi tu, con nome utente e password o password app, per visualizzare e gestire file, cartelle e condivisioni. Le credenziali, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app; usa una password app revocabile dal tuo Nextcloud. Le modifiche in attesa vengono sincronizzate con il server secondo le preferenze di rete; in caso di conflitto viene creata una copia separata. La scansione usa Google Play Services. Quando scegli un'app esterna, questa riceve solo il file o link condiviso. Drive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure scollegare l'account dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
+            operationMessage("Privacy","Drive si collega al server che indichi tu, con nome utente e password o password app, per visualizzare e gestire file, cartelle e condivisioni. Le credenziali, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app; usa una password app revocabile dal tuo server. Le modifiche in attesa vengono sincronizzate con il server secondo le preferenze di rete; in caso di conflitto viene creata una copia separata. La scansione usa Google Play Services. Quando scegli un'app esterna, questa riceve solo il file o link condiviso. Drive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure scollegare l'account dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
         }
         body.addView(info)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)

@@ -48,7 +48,7 @@ class MainActivity : AppCompatActivity() {
             if(!isFinishing && !isDestroyed){if(settingsOpen)settings() else render()}
             return
         }
-        if(!isFinishing && !isDestroyed) AlertDialog.Builder(this).setTitle("Nextcloud").setMessage(message).setPositiveButton("OK",null).show()
+        if(!isFinishing && !isDestroyed) AlertDialog.Builder(this).setTitle("Drive").setMessage(message).setPositiveButton("OK",null).show()
     }
     private fun connectNextcloud(cfg:Nextcloud.Config){
         if(connecting)return
@@ -58,7 +58,7 @@ class MainActivity : AppCompatActivity() {
         Thread{
             try{
                 val data=Nextcloud.ocs("GET","/ocs/v2.php/cloud/user").optJSONObject("data")
-                    ?: throw java.io.IOException("Risposta Nextcloud non valida.")
+                    ?: throw java.io.IOException("Risposta del server non valida.")
                 val quota=data.optJSONObject("quota")
                 val used=quota?.optLong("used",-1L)?.takeIf{it>=0}
                 val total=quota?.optLong("total",-1L)?.takeIf{it>0}
@@ -73,12 +73,12 @@ class MainActivity : AppCompatActivity() {
                         val retryFiles=filesRetryPending;filesRetryPending=false
                         loadRootFiles(retryFiles)
                         if(settingsOpen)settings() else render()
-                        if(!wasRestoring)Toast.makeText(this,"Account Nextcloud collegato",Toast.LENGTH_SHORT).show()
+                        if(!wasRestoring)Toast.makeText(this,"Account collegato",Toast.LENGTH_SHORT).show()
                     }
                 }
             }catch(e:Exception){
                 Nextcloud.config=previousConfig
-                runOnUiThread{if(!isFinishing && !isDestroyed)connectionError(e.message?:"Accesso a Nextcloud non riuscito. Riprova.")}
+                runOnUiThread{if(!isFinishing && !isDestroyed)connectionError(e.message?:"Accesso a Drive non riuscito. Riprova.")}
             }
         }.start()
     }
@@ -99,22 +99,23 @@ class MainActivity : AppCompatActivity() {
         }
         val body=col().apply{
             setPadding(dp(20),dp(8),dp(20),dp(12))
-            addView(txt("Collega il tuo server Nextcloud. Consigliata una password app creata nelle impostazioni Nextcloud.",14f,false,muted))
+            addView(txt("Collega il tuo server. Consigliata una password app creata nelle impostazioni di sicurezza del server.",14f,false,muted))
             addView(server);addView(user)
             val passRow=row()
             passRow.addView(password,LinearLayout.LayoutParams(0,-2,1f))
-            passRow.addView(txt("👁",20f).apply{setPadding(dp(12),dp(8),dp(4),dp(8));contentDescription="Mostra password"
+            passRow.addView(navIcon(R.drawable.ic_password_show,muted).apply{setPadding(dp(12),dp(12),dp(12),dp(12));contentDescription="Mostra password"
                 setOnClickListener{
                     val shown=(password.inputType and android.text.InputType.TYPE_MASK_VARIATION)==
                         android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                     password.inputType=android.text.InputType.TYPE_CLASS_TEXT or
                         if(shown)android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD else android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    setImageResource(if(shown)R.drawable.ic_password_show else R.drawable.ic_password_hide)
                     contentDescription=if(shown)"Mostra password" else "Nascondi password"
                     password.setSelection(password.text?.length?:0)
-                }})
+                }},LinearLayout.LayoutParams(dp(48),dp(48)))
             addView(passRow)
         }
-        val d=AlertDialog.Builder(this).setTitle("Account Nextcloud").setView(body)
+        val d=AlertDialog.Builder(this).setTitle("Account").setView(body)
             .setNegativeButton("Annulla",null).setPositiveButton("Collega",null).show()
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val normalized=Nextcloud.normalizeServer(server.text.toString())
@@ -141,11 +142,11 @@ class MainActivity : AppCompatActivity() {
         query="";folders.clear();globalSearch=false;quotaText="Spazio non disponibile";quotaPercent=0
         thumbnails.evictAll();folderCounts.clear();loadGeneration++;realEntries=emptyList();filesLoaded=false;filesLoading=false;filesError=null;filesRetryPending=false
         if(settingsOpen)settings() else render()
-        Toast.makeText(this,"Account Nextcloud scollegato",Toast.LENGTH_SHORT).show()
+        Toast.makeText(this,"Account scollegato",Toast.LENGTH_SHORT).show()
     }
     private fun confirmDisconnect(){
         AlertDialog.Builder(this).setTitle("Disconnetti account")
-            .setMessage("Vuoi scollegare l’account Nextcloud da Drive? Le copie offline locali verranno rimosse; i file sul server non verranno eliminati.")
+            .setMessage("Vuoi scollegare l’account da Drive? Le copie offline locali verranno rimosse; i file sul server non verranno eliminati.")
             .setPositiveButton("Disconnetti"){_,_->disconnectNextcloud()}
             .setNegativeButton("Annulla",null).show()
     }
@@ -154,13 +155,13 @@ class MainActivity : AppCompatActivity() {
         if(accountLabel==null){
             val saved=Nextcloud.load(this)
             if(saved==null){showLoginDialog();return}
-            AlertDialog.Builder(this).setTitle("Account Nextcloud").setMessage(saved.label+"\n"+saved.server)
+            AlertDialog.Builder(this).setTitle("Account").setMessage(saved.label+"\n"+saved.server)
                 .setPositiveButton("Ricollega"){_,_->restoringSession=false;connectNextcloud(saved)}
                 .setNeutralButton("Modifica"){_,_->showLoginDialog()}
                 .setNegativeButton("Annulla",null).show()
             return
         }
-        AlertDialog.Builder(this).setTitle("Account Nextcloud")
+        AlertDialog.Builder(this).setTitle("Account")
             .setMessage(accountLabel+"\n"+(Nextcloud.config?.server.orEmpty()))
             .setPositiveButton("Disconnetti"){_,_->confirmDisconnect()}
             .setNeutralButton("Modifica"){_,_->showLoginDialog()}
@@ -175,54 +176,16 @@ class MainActivity : AppCompatActivity() {
     private fun toggleSelection(e:Entry){selecting=true;if(!selected.add(e))selected.remove(e);render()}
     private fun tapEntry(e:Entry){if(selecting || tab==4)toggleSelection(e) else openEntry(e)}
     private fun selectionMark(e:Entry)=selectionCircle(e in selected)
-    private fun selectionCircle(checked:Boolean):View=object:View(this){
-        private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        init{contentDescription=if(checked)"Selezionato" else "Non selezionato";minimumWidth=dp(28);minimumHeight=dp(28)}
-        override fun onDraw(canvas:android.graphics.Canvas){
-            super.onDraw(canvas)
-            val scale=minOf(width,height,dp(22))/24f
-            if(scale<=0f)return
-            canvas.save()
-            canvas.translate((width-24*scale)/2,(height-24*scale)/2)
-            canvas.scale(scale,scale)
-            paint.strokeCap=android.graphics.Paint.Cap.ROUND
-            paint.strokeJoin=android.graphics.Paint.Join.ROUND
-            if(checked){
-                paint.style=android.graphics.Paint.Style.FILL
-                paint.color=accent
-                canvas.drawCircle(12f,12f,11.5f,paint)
-                paint.style=android.graphics.Paint.Style.STROKE
-                paint.strokeWidth=2.3f
-                paint.color=Color.BLACK
-                val tick=android.graphics.Path().apply{moveTo(6.5f,12f);lineTo(10.3f,15.7f);lineTo(17.5f,8.2f)}
-                canvas.drawPath(tick,paint)
-            }else{
-                paint.style=android.graphics.Paint.Style.STROKE
-                paint.strokeWidth=1.8f
-                paint.color=if(dark)0xff696969.toInt() else 0xff777777.toInt()
-                canvas.drawCircle(12f,12f,10.8f,paint)
-            }
-            canvas.restore()
-        }
+    private fun selectionCircle(checked:Boolean):View=navIcon(if(checked)R.drawable.ic_check_on else R.drawable.ic_check_off,if(checked)accent else muted).apply{
+        scaleType=ImageView.ScaleType.CENTER_INSIDE;setPadding(0,0,0,0)
+        contentDescription=if(checked)"Selezionato" else "Non selezionato"
     }
-    private fun actionIcon(index:Int):View=object:View(this){
-        private val pen=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
-            color=accent;style=android.graphics.Paint.Style.STROKE;strokeWidth=1.8f
-            strokeCap=android.graphics.Paint.Cap.ROUND;strokeJoin=android.graphics.Paint.Join.ROUND
-        }
-        override fun onDraw(canvas:android.graphics.Canvas){
-            super.onDraw(canvas)
-            val scale=minOf(width,height)/24f
-            canvas.save();canvas.translate((width-24*scale)/2,(height-24*scale)/2);canvas.scale(scale,scale)
-            when(index){
-                0->{if(tab==4){canvas.drawArc(4f,5f,20f,21f,-90f,285f,false,pen);canvas.drawLine(4f,5f,4f,12f,pen);canvas.drawLine(4f,5f,11f,5f,pen)}else{canvas.drawLine(3f,12f,19f,12f,pen);canvas.drawLine(14f,7f,19f,12f,pen);canvas.drawLine(14f,17f,19f,12f,pen);canvas.drawLine(21f,5f,21f,19f,pen)}}
-                1->{canvas.drawRoundRect(8f,8f,21f,21f,2f,2f,pen);val p=android.graphics.Path().apply{moveTo(16f,5f);lineTo(16f,3f);lineTo(3f,3f);lineTo(3f,16f);lineTo(5f,16f)};canvas.drawPath(p,pen)}
-                2->{canvas.drawLine(4f,6f,20f,6f,pen);canvas.drawLine(9f,3f,15f,3f,pen);val p=android.graphics.Path().apply{moveTo(6f,6f);lineTo(7f,21f);lineTo(17f,21f);lineTo(18f,6f)};canvas.drawPath(p,pen);canvas.drawLine(10f,10f,10f,17f,pen);canvas.drawLine(14f,10f,14f,17f,pen)}
-                else->{pen.style=android.graphics.Paint.Style.FILL;for(y in listOf(5f,12f,19f))canvas.drawCircle(12f,y,1.7f,pen);pen.style=android.graphics.Paint.Style.STROKE}
-            }
-            canvas.restore()
-        }
-    }
+    private fun actionIcon(index:Int):View=navIcon(when(index){
+        0->if(tab==4)R.drawable.ic_restore else R.drawable.ic_move
+        1->R.drawable.ic_copy
+        2->R.drawable.ic_nav_trash
+        else->R.drawable.ic_more
+    },accent).apply{setPadding(0,0,0,0)}
     private fun selectionBar():View=row().apply{
         background=shape(if(dark)0xf0333333.toInt() else 0xf0e6e6e6.toInt(),32)
         gravity=Gravity.CENTER;setPadding(dp(8),0,dp(8),0)
@@ -239,8 +202,8 @@ class MainActivity : AppCompatActivity() {
     }
     private fun selectionAction(i:Int){
         val entries=selected.toList()
-        if(accessToken==null || accountLabel==null){operationMessage("Nextcloud",if(connecting)"Connessione in corso." else "Ricollega l’account Nextcloud.");return}
-        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Nextcloud","Seleziona file di un account collegato.");return}
+        if(accessToken==null || accountLabel==null){operationMessage("Drive",if(connecting)"Connessione in corso." else "Ricollega l’account.");return}
+        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Drive","Seleziona file di un account collegato.");return}
         if(tab==4){
             when(i){
                 0->confirmOperation("Ripristina","Ripristinare "+entries.size+" elementi dal cestino?"){setTrashed(entries,false)}
@@ -269,13 +232,13 @@ class MainActivity : AppCompatActivity() {
     }
     private fun driveLink(e:Entry):String=Nextcloud.webLink(e.resourceKey)
     private fun shareEntries(entries:List<Entry>){
-        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Condividi","Seleziona file di Nextcloud.");return}
+        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Condividi","Seleziona file di Drive.");return}
         sheet("Condividi",listOf("Copia link","Condividi tramite Android","Invita tramite email","Gestisci accesso")){choice->
             when(choice){
                 0->{
                     val text=entries.joinToString("\n"){driveLink(it)}
                     val clipboard=getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link Nextcloud",text))
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link Drive",text))
                     Toast.makeText(this,"Link copiati. Le autorizzazioni non sono cambiate.",Toast.LENGTH_SHORT).show()
                 }
                 1->{
@@ -326,7 +289,7 @@ class MainActivity : AppCompatActivity() {
     private fun <T> sharingRequest(title:String,work:(String)->T,success:(T)->Unit){
         val token=accessToken
         val email=accountLabel
-        if(token==null || email==null){operationMessage(title,"Collega un account Nextcloud.");return}
+        if(token==null || email==null){operationMessage(title,"Collega un account.");return}
         if(operationBusy)return
         operationBusy=true
         val progress=AlertDialog.Builder(this).setTitle(title).setMessage("Operazione in corso…").setCancelable(false).show()
@@ -423,13 +386,13 @@ class MainActivity : AppCompatActivity() {
             else if(public.none{it.inherited}){
                 body.addView(button("Modifica accesso tramite link"){d.dismiss();changeGeneralAccess(e,public,email){reopen()}})
                 body.addView(button("Limita accesso"){d.dismiss();confirmOperation("Limita accesso","Rimuovere l'accesso a chiunque abbia il link? Gli accessi individuali restano invariati."){
-                    if(accountLabel!=email){operationMessage("Nextcloud","Account cambiato.");return@confirmOperation}
+                    if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
                     sharingRequest("Limita accesso",{token->for(p in public)Nextcloud.ocs("DELETE","/ocs/v2.php/apps/files_sharing/api/v1/shares/"+android.net.Uri.encode(p.id));Unit}){reopen()}
                 }})
             }else body.addView(txt("L'accesso pubblico è ereditato. Modificalo nella cartella di origine.",14f,false,muted))
         }
         body.addView(button("Copia link"){
-            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Link Nextcloud",public.firstOrNull{it.url.isNotBlank()}?.url ?: driveLink(e)))
+            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Link Drive",public.firstOrNull{it.url.isNotBlank()}?.url ?: driveLink(e)))
             Toast.makeText(this,"Link copiato",Toast.LENGTH_SHORT).show()
         })
         d.show()
@@ -439,10 +402,10 @@ class MainActivity : AppCompatActivity() {
         val options=shareRoleLabels.toList()+listOf("Rimuovi accesso")
         AlertDialog.Builder(this).setTitle(p.label).setItems(options.toTypedArray()){_,i->
             if(i==3)confirmOperation("Rimuovi accesso","Revocare l'accesso a "+p.label+"?"){
-                if(accountLabel!=email){operationMessage("Nextcloud","Account cambiato.");return@confirmOperation}
+                if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
                 sharingRequest("Rimuovi accesso",{token->Nextcloud.ocs("DELETE","/ocs/v2.php/apps/files_sharing/api/v1/shares/"+android.net.Uri.encode(p.id))}){after()}
             }else if(shareRoles[i]!=p.role)confirmOperation("Modifica accesso","Assegnare a "+p.label+" il ruolo "+shareRoleLabels[i]+"?"){
-                if(accountLabel!=email){operationMessage("Nextcloud","Account cambiato.");return@confirmOperation}
+                if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
                 sharingRequest("Modifica accesso",{token->Nextcloud.ocs("PUT","/ocs/v2.php/apps/files_sharing/api/v1/shares/"+android.net.Uri.encode(p.id),mapOf("permissions" to sharePermissions(shareRoles[i],e.kind=="folder").toString()))}){after()}
             }else after()
         }.setNegativeButton("Annulla"){_,_->after()}.show()
@@ -451,7 +414,7 @@ class MainActivity : AppCompatActivity() {
         if(public.any{it.inherited})return
         AlertDialog.Builder(this).setTitle("Chiunque abbia il link").setItems(shareRoleLabels){_,i->
             confirmOperation("Conferma accesso tramite link","Chiunque ottenga il link potrà accedere come "+shareRoleLabels[i]+", anche senza invito personale. Continuare?"){
-                if(accountLabel!=email){operationMessage("Nextcloud","Account cambiato.");return@confirmOperation}
+                if(accountLabel!=email){operationMessage("Drive","Account cambiato.");return@confirmOperation}
                 sharingRequest("Accesso tramite link",{token->
                     val existing=listPermissions(token,e).filter{it.type=="anyone"}
                     val permissions=sharePermissions(shareRoles[i],e.kind=="folder").toString()
@@ -492,7 +455,7 @@ class MainActivity : AppCompatActivity() {
             item.mime.contains("spreadsheet") || item.mime.contains("excel")->"sheet"
             else->"doc"
         }
-        val detail=if(item.folder)"Cartella" else item.size?.let{formatSize(it)} ?: "File Nextcloud"
+        val detail=if(item.folder)"Cartella" else item.size?.let{formatSize(it)} ?: "File di Drive"
         val id=if(item.trashName.isNotBlank())"trash:"+item.trashName else item.path
         return Entry(item.name,detail,kind,item.modified,id,item.size,
             Nextcloud.webLink(item.fileId),
@@ -516,7 +479,7 @@ class MainActivity : AppCompatActivity() {
         Nextcloud.simple("DELETE",Nextcloud.trashUrl(e.id!!.removePrefix("trash:")))
     }
     private fun emptyTrash(){
-        confirmOperation("Svuota cestino","Eliminare definitivamente tutti i file nel cestino Nextcloud? L'operazione è irreversibile."){
+        confirmOperation("Svuota cestino","Eliminare definitivamente tutti i file nel cestino di Drive? L'operazione è irreversibile."){
             runDriveOperation("Svuota cestino",onSuccess={
                 accountLabel?.let{email->saveListing(email,OfflineStore.key(email+"\n4\nroot\n"),emptyList())}
                 if(tab==4 && !globalSearch){realEntries=emptyList();visibleEntries=emptyList();listingCached=false;filesLoaded=true;folderCounts.clear()}
@@ -524,7 +487,7 @@ class MainActivity : AppCompatActivity() {
                 Nextcloud.simple("DELETE",Nextcloud.trashUrl())
                 var remaining=Nextcloud.trashItems().size
                 repeat(2){if(remaining>0){Thread.sleep(500);remaining=Nextcloud.trashItems().size}}
-                if(remaining>0)throw java.io.IOException("Nextcloud segnala ancora $remaining elementi nel cestino. Aggiorna l’elenco e riprova.")
+                if(remaining>0)throw java.io.IOException("Il server segnala ancora $remaining elementi nel cestino. Aggiorna l’elenco e riprova.")
                 "Cestino svuotato"
             }
         }
@@ -553,7 +516,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun chooseDestination(entries:List<Entry>,copy:Boolean){
         val email=accountLabel
-        if(email==null || accessToken==null){operationMessage("Nextcloud","Collega un account Nextcloud.");return}
+        if(email==null || accessToken==null){operationMessage("Drive","Collega un account.");return}
         val chain=mutableListOf("root" to "I miei file")
         val box=col().apply{setPadding(dp(16),dp(8),dp(16),dp(8))}
         val heading=txt("I miei file",15f,true)
@@ -567,19 +530,19 @@ class MainActivity : AppCompatActivity() {
             val token=accessToken ?: return
             val parent=chain.last().first
             val gen=++generation
-            heading.text=chain.joinToString(" › "){it.second}
+            heading.text=iconPath(chain.map{it.second})
             rows.removeAllViews();rows.addView(txt("Caricamento…",14f,false,muted));choose.isEnabled=false
             Thread{
                 val result=runCatching{Nextcloud.listChildren(if(parent=="root")"" else parent).filter{it.folder}.sortedBy{it.name.lowercase()}}
                 runOnUiThread{
                     if(dialog.isShowing && gen==generation && accountLabel==email){
                         rows.removeAllViews()
-                        if(chain.size>1)rows.addView(button("‹ Cartella superiore"){chain.removeAt(chain.lastIndex);load()})
+                        if(chain.size>1)rows.addView(iconRow(R.drawable.ic_nav_back,"Cartella superiore"){chain.removeAt(chain.lastIndex);load()})
                         result.onSuccess{items->
                             choose.isEnabled=true
                             for(item in items){
                                 val id=item.path;val name=item.name
-                                if(entries.none{it.id==id})rows.addView(button("📁  $name"){chain.add(id to name);load()}.apply{gravity=Gravity.START})
+                                if(entries.none{it.id==id})rows.addView(iconRow(R.drawable.ic_nav_folder,name){chain.add(id to name);load()})
                             }
                             if(items.isEmpty())rows.addView(txt("Nessuna sottocartella",14f,false,muted))
                         }.onFailure{rows.addView(txt(it.message?:"Errore",14f,false,muted));rows.addView(button("Riprova"){load()})}
@@ -589,7 +552,7 @@ class MainActivity : AppCompatActivity() {
         }
         choose.setOnClickListener{
             val parent=chain.last().first
-            if(accountLabel!=email){dialog.dismiss();operationMessage("Nextcloud","Account cambiato.");return@setOnClickListener}
+            if(accountLabel!=email){dialog.dismiss();operationMessage("Drive","Account cambiato.");return@setOnClickListener}
             dialog.dismiss()
             mutateEntries(if(copy)"Copia" else "Spostamento",entries){token,e->
                 val id=e.id!!
@@ -695,7 +658,7 @@ class MainActivity : AppCompatActivity() {
     private fun runDriveOperation(title:String,refresh:Boolean=true,transfer:Boolean=false,onSuccess:(()->Unit)?=null,work:(String)->String){
         val token=accessToken
         val email=accountLabel
-        if(token==null || email==null){operationMessage(title,"Collega un account Nextcloud.");return}
+        if(token==null || email==null){operationMessage(title,"Collega un account.");return}
         if(operationBusy)return
         operationBusy=true
         val state=if(transfer)TransferState() else null
@@ -738,7 +701,7 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
     private fun createFolder(){
-        if(accessToken==null){operationMessage("Nuova cartella","Collega un account Nextcloud.");return}
+        if(accessToken==null){operationMessage("Nuova cartella","Collega un account.");return}
         val parent=folders.lastOrNull()?.id ?: "root"
         val input=AppCompatEditText(this).apply{hint="Nome cartella";isSingleLine=true}
         val box=col().apply{setPadding(dp(24),0,dp(24),0);addView(input)}
@@ -767,14 +730,14 @@ class MainActivity : AppCompatActivity() {
                 val name="Scansione "+java.text.SimpleDateFormat("yyyy-MM-dd HH-mm-ss",java.util.Locale.ITALY).format(java.util.Date())+".pdf"
                 runDriveOperation("Caricamento scansione",transfer=true){token->
                     uploadDocument(token,parent,pdf.uri,name,"application/pdf")
-                    "Scansione salvata su Nextcloud"
+                    "Scansione salvata su Drive"
                 }
             }
         }
     }
     private fun startScan(){
         val email=accountLabel
-        if(email==null || accessToken==null){operationMessage("Scansiona","Collega un account Nextcloud.");return}
+        if(email==null || accessToken==null){operationMessage("Scansiona","Collega un account.");return}
         if(operationBusy)return
         scanAccount=email;scanParent=folders.lastOrNull()?.id ?: "root"
         val options=com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.Builder()
@@ -792,7 +755,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun startUpload(){
         val email=accountLabel
-        if(accessToken==null || email==null){operationMessage("Caricamento","Collega un account Nextcloud.");return}
+        if(accessToken==null || email==null){operationMessage("Caricamento","Collega un account.");return}
         if(operationBusy)return
         uploadParent=folders.lastOrNull()?.id ?: "root";uploadAccount=email
         uploadPicker.launch(arrayOf("*/*"))
@@ -896,9 +859,9 @@ class MainActivity : AppCompatActivity() {
     private fun offlineItems():List<OfflineStore.Saved> = offlineAccount()?.let{OfflineStore.list(this,it)} ?: emptyList()
     private fun makeOffline(entries:List<Entry>){
         val email=accountLabel
-        if(email==null || accessToken==null){operationMessage("Offline","Collega un account Nextcloud.");return}
+        if(email==null || accessToken==null){operationMessage("Offline","Collega un account.");return}
         if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Offline","Seleziona uno o più file o cartelle.");return}
-        if(!OfflineStore.allowed(this)){operationMessage("Offline","La rete attuale non è consentita dalle preferenze di sincronizzazione. Modificale in Impostazioni Nextcloud.");return}
+        if(!OfflineStore.allowed(this)){operationMessage("Offline","La rete attuale non è consentita dalle preferenze di sincronizzazione. Modificale in Impostazioni.");return}
         confirmOperation("Disponibilità offline","Salvare "+entries.size+" elementi, incluse le sottocartelle? Le copie si aggiornano dal cloud; puoi importare modifiche locali da Disponibili offline."){
             runDriveOperation("Salvataggio offline",refresh=true,transfer=true){token->
                 var done=0
@@ -911,7 +874,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun syncOfflineNow(){
         val email=accountLabel
-        if(email==null || accessToken==null){operationMessage("Sincronizza","Collega un account Nextcloud.");return}
+        if(email==null || accessToken==null){operationMessage("Sincronizza","Collega un account.");return}
         if(!OfflineStore.allowed(this)){operationMessage("Sincronizza","Rete non consentita dalle preferenze di sincronizzazione.");return}
         if(offlineItems().isEmpty() && OfflineStore.pending(this,email).isEmpty()){operationMessage("Sincronizza","Nessun file disponibile offline.");return}
         runDriveOperation("Sincronizzazione offline",refresh=false,transfer=true){token->
@@ -986,7 +949,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun showOffline(parent:String?=null){
         val email=offlineAccount()
-        if(email==null){operationMessage("Offline","Nessun account collegato.");return}
+        if(email==null){operationMessage("Offline","Accedi a Drive per visualizzare i tuoi file.");return}
         val all=OfflineStore.list(this,email)
         val pending=OfflineStore.pending(this,email)
         val ids=all.map{it.id}.toHashSet()
@@ -995,15 +958,16 @@ class MainActivity : AppCompatActivity() {
         val p=col().apply{setPadding(dp(16),dp(8),dp(16),dp(16))}
         val scroll=ScrollView(this).apply{addView(p)}
         val d=AlertDialog.Builder(this).setTitle(current?.name ?: "Disponibili offline").setView(scroll).setPositiveButton("Chiudi",null).create()
-        if(parent!=null)p.addView(button("‹ Cartella superiore"){d.dismiss();showOffline(current?.parent?.takeIf{it in ids})})
+        if(parent!=null)p.addView(iconRow(R.drawable.ic_nav_back,"Cartella superiore"){d.dismiss();showOffline(current?.parent?.takeIf{it in ids})})
         p.addView(txt(formatSize(all.sumOf{it.file.length()}+pending.sumOf{it.file.length()})+" / "+OfflineStore.limitLabel(this)+" · "+pending.size+" modifiche in attesa",14f,false,muted))
         if(items.isEmpty())p.addView(txt("Nessun elemento in questa cartella.",16f))
         for(item in items){
             val edit=pending.firstOrNull{it.id==item.id}
             p.addView(row().apply{
+                if(item.folder)addView(navIcon(R.drawable.ic_nav_folder,ink).apply{setPadding(0,dp(12),dp(12),dp(12))},LinearLayout.LayoutParams(dp(36),dp(48)))
                 addView(col().apply{
                     setPadding(0,dp(8),0,dp(8))
-                    addView(txt((if(item.folder)"📁 " else "")+item.name,16f,true))
+                    addView(txt(item.name,16f,true))
                     addView(txt(if(item.folder)all.count{it.parent==item.id}.toString()+" elementi" else formatSize(item.file.length())+(if(edit!=null)" · Modifica in attesa" else ""),13f,false,muted))
                     setOnClickListener{if(item.folder){d.dismiss();showOffline(item.id)}else openSaved(item)}
                 },LinearLayout.LayoutParams(0,-2,1f))
@@ -1029,7 +993,7 @@ class MainActivity : AppCompatActivity() {
     private fun clearOffline(){
         val email=offlineAccount() ?: return
         if(OfflineStore.pending(this,email).isNotEmpty()){operationMessage("Offline","Sono presenti modifiche in attesa. Sincronizzale o annullale prima di cancellare le copie.");return}
-        confirmOperation("Cancella file offline","Rimuovere tutte le copie locali? I file originali su Nextcloud non verranno modificati."){
+        confirmOperation("Cancella file offline","Rimuovere tutte le copie locali? I file originali su Drive non verranno modificati."){
             if(offlineAccount()==email){
                 OfflineStore.cancel(this);OfflineStore.clear(this,email)
                 java.io.File(cacheDir,"offline-open").deleteRecursively()
@@ -1039,9 +1003,9 @@ class MainActivity : AppCompatActivity() {
     }
     private fun startDownload(entries:List<Entry>){
         val email=accountLabel
-        if(accessToken==null || email==null){operationMessage("Download","Collega un account Nextcloud.");return}
+        if(accessToken==null || email==null){operationMessage("Download","Collega un account.");return}
         if(operationBusy)return
-        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Download","Seleziona file di Nextcloud.");return}
+        if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Download","Seleziona file di Drive.");return}
         val entry=entries.singleOrNull()
         if(entry==null || entry.kind=="folder"){
             treeEntries=entries;treeAccount=email;treePicker.launch(null);return
@@ -1257,11 +1221,31 @@ class MainActivity : AppCompatActivity() {
     private fun button(s:String,run:()->Unit)=txt(s,16f,true,accent).apply{gravity=Gravity.CENTER;setPadding(dp(14),dp(12),dp(14),dp(12));isFocusable=true;setOnClickListener{run()}}
     private fun section(body:LinearLayout,s:String){body.addView(txt(s,20f,true).apply{setPadding(0,dp(22),0,dp(12))})}
     private fun panel()=col().apply{background=shape(card,24);setPadding(dp(16),dp(12),dp(16),dp(12))}
-    private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Nextcloud").setMessage("Funzione non disponibile per questo elemento.").setPositiveButton("OK",null).show()}
+    private fun notice(){AlertDialog.Builder(this@MainActivity).setTitle("Drive").setMessage("Funzione non disponibile per questo elemento.").setPositiveButton("OK",null).show()}
     override fun onCreate(state:Bundle?){super.onCreate(state);Thread{val cutoff=System.currentTimeMillis()-24*60*60*1000L;cacheDir.listFiles()?.filter{it.name.startsWith("drive-preview-") || it.name.startsWith("drive-download-") || it.name.startsWith("offline-stage-")}?.filter{it.lastModified()<cutoff}?.forEach{it.delete()};java.io.File(cacheDir,"offline-open").listFiles()?.filter{it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}}.start();tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;editOfflineId=state?.getString("offline_edit_id");editOfflineEmail=state?.getString("offline_edit_email");editOfflineBase=state?.getString("offline_edit_base");editNativeReplace=state?.getBoolean("offline_edit_native")?:false;prepareListing();restoreSession();render()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putString("offline_edit_id",editOfflineId);out.putString("offline_edit_email",editOfflineEmail);out.putString("offline_edit_base",editOfflineBase);out.putBoolean("offline_edit_native",editNativeReplace);super.onSaveInstanceState(out)}
     private fun switch(i:Int){selecting=false;selected.clear();tab=i;folders.clear();query="";globalSearch=false;loadRootFiles();render()}
-    private fun fallbackIcon(e:Entry)=txt(when(e.kind){"folder"->"▰";"pdf"->"PDF";"sheet"->"▦";"video"->"▶";"audio"->"♪";"text"->"TXT";else->"▤"},if(e.kind=="pdf" || e.kind=="text")12f else 25f,true,Color.WHITE).apply{gravity=Gravity.CENTER;background=shape(when(e.kind){"folder"->0xffe6ac25.toInt();"pdf"->0xffe63243.toInt();"sheet"->0xff24985a.toInt();"video"->0xff7954b6.toInt();"audio"->0xffb45382.toInt();"text"->0xff6a7584.toInt();else->0xff3567ee.toInt()},9);layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
+    private fun fileTypeIcon(e:Entry):Int=when(e.kind){
+        "image"->R.drawable.ic_file_image
+        "video"->R.drawable.ic_file_video
+        "audio"->R.drawable.ic_file_audio
+        "pdf"->R.drawable.ic_file_adobe
+        "sheet"->R.drawable.ic_file_excel
+        else->when(e.name.substringAfterLast('.',"").lowercase()){
+            "doc","docx","odt"->R.drawable.ic_file_word
+            "xls","xlsx","ods","csv"->R.drawable.ic_file_excel
+            "ppt","pptx","odp"->R.drawable.ic_file_ppt
+            "pdf"->R.drawable.ic_file_adobe
+            "zip","rar","7z","tar","gz"->R.drawable.ic_file_zip
+            "apk"->R.drawable.ic_file_apk
+            "htm","html"->R.drawable.ic_file_html
+            else->if(e.kind=="text")R.drawable.ic_file_txt else R.drawable.ic_file_etc
+        }
+    }
+    private fun fallbackIcon(e:Entry):View=ImageView(this).apply{
+        setImageResource(fileTypeIcon(e));scaleType=ImageView.ScaleType.FIT_CENTER
+        layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))
+    }
     private val thumbnails=object:android.util.LruCache<String,android.graphics.Bitmap>(16*1024*1024){override fun sizeOf(key:String,value:android.graphics.Bitmap)=value.byteCount}
     private val imagePool=java.util.concurrent.Executors.newFixedThreadPool(2)
     private val thumbnailPool=java.util.concurrent.Executors.newFixedThreadPool(2)
@@ -1322,7 +1306,13 @@ class MainActivity : AppCompatActivity() {
             addView(fileIcon(e))
             val labels=col().apply{
                 setPadding(dp(18),0,0,0)
-                addView(txt(e.name+(if(e.id!=null && offlineAccount()?.let{OfflineStore.get(this@MainActivity,it,e.id)}!=null)"  ↓" else ""),19f).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+                addView(txt(e.name,19f).apply{
+                    maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
+                    if(e.id!=null && offlineAccount()?.let{OfflineStore.get(this@MainActivity,it,e.id)}!=null){
+                        setCompoundDrawablesRelative(null,null,glyph(R.drawable.ic_nav_offline,16,muted),null)
+                        compoundDrawablePadding=dp(6);contentDescription=e.name+", disponibile offline"
+                    }
+                },LinearLayout.LayoutParams(-2,-2))
                 addView(row().apply{addView(txt(dateLabel(e),14f,false,muted),LinearLayout.LayoutParams(0,-2,1f));addView(if(e.kind=="folder")countLabel(e) else txt(e.detail,14f,false,muted))})
             }
             addView(labels,LinearLayout.LayoutParams(0,-2,1f))
@@ -1335,6 +1325,7 @@ class MainActivity : AppCompatActivity() {
         val side=((resources.displayMetrics.widthPixels-dp(64))/4).coerceAtLeast(dp(48))
         layoutParams=LinearLayout.LayoutParams(-1,side)
         val art=if(e.kind=="folder")folderArt() else fileIcon(e)
+        if(art is ImageView)art.apply{background=shape(card,9);setPadding(0,dp(4),0,dp(26))}
         addView(art,FrameLayout.LayoutParams(-1,-1))
         addView(txt(e.name,12f,true,Color.WHITE).apply{setSingleLine(true);ellipsize=android.text.TextUtils.TruncateAt.MIDDLE;setPadding(dp(5),0,dp(5),dp(4));if(e.kind!="folder")setBackgroundColor(0x99000000.toInt())},FrameLayout.LayoutParams(-1,dp(24),Gravity.BOTTOM))
         if(selecting)addView(selectionMark(e).apply{background=shape(card,20)},FrameLayout.LayoutParams(dp(28),dp(28),Gravity.TOP or Gravity.LEFT));contentDescription=e.name;setOnClickListener{tapEntry(e)};setOnLongClickListener{toggleSelection(e);true}
@@ -1343,7 +1334,7 @@ class MainActivity : AppCompatActivity() {
         if(e.kind=="folder")return folderArt().apply{layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
         if(e.kind!="image")return fallbackIcon(e)
         val frame=FrameLayout(this).apply{layoutParams=LinearLayout.LayoutParams(dp(42),dp(42));background=shape(card,9);clipToOutline=true}
-        val image=ImageView(this).apply{scaleType=ImageView.ScaleType.CENTER_CROP;setImageResource(android.R.drawable.ic_menu_gallery)}
+        val image=ImageView(this).apply{scaleType=ImageView.ScaleType.CENTER_CROP;setImageResource(R.drawable.ic_file_image)}
         frame.addView(image,FrameLayout.LayoutParams(-1,-1))
         val token=accessToken
         val id=e.id ?: return frame
@@ -1377,7 +1368,7 @@ class MainActivity : AppCompatActivity() {
             folders.add(e);tab=3;query="";globalSearch=false;loadRootFiles();render();return
         }
         when{
-            accessToken==null->operationMessage("Nextcloud",if(connecting)"Connessione in corso. Riprova tra poco." else "Ricollega l’account per aprire il file, oppure usa una copia offline.")
+            accessToken==null->operationMessage("Drive",if(connecting)"Connessione in corso. Riprova tra poco." else "Ricollega l’account per aprire il file, oppure usa una copia offline.")
             OfficePreview.supports(e.name)->officeViewer(e)
             e.kind=="image"->imageViewer(e)
             e.mime=="application/pdf"->pdfViewer(e)
@@ -1466,7 +1457,7 @@ class MainActivity : AppCompatActivity() {
         val d=android.app.Dialog(this)
         val box=col().apply{setBackgroundColor(bg);setPadding(dp(12),dp(8),dp(12),dp(8))}
         val top=row()
-        top.addView(button("‹"){d.dismiss()})
+        top.addView(iconButton(R.drawable.ic_nav_back,"Indietro"){d.dismiss()},LinearLayout.LayoutParams(dp(48),dp(48)))
         val title=txt("",18f,true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.MIDDLE}
         top.addView(title,LinearLayout.LayoutParams(0,dp(48),1f))
         box.addView(top)
@@ -1494,9 +1485,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
         fun move(delta:Int){val next=index+delta;if(next in list.indices){index=next;load()}}
-        footer.addView(button("‹"){move(-1)})
+        footer.addView(iconButton(R.drawable.ic_nav_back,"Immagine precedente"){move(-1)},LinearLayout.LayoutParams(dp(48),dp(48)))
         footer.addView(count,LinearLayout.LayoutParams(0,dp(48),1f))
-        footer.addView(button("›"){move(1)})
+        footer.addView(iconButton(R.drawable.ic_chevron_right,"Immagine successiva"){move(1)},LinearLayout.LayoutParams(dp(48),dp(48)))
         box.addView(footer);image.onSwipe={move(it)}
         d.setContentView(box);d.show();d.window?.setLayout(-1,-1)
         load()
@@ -1521,7 +1512,7 @@ class MainActivity : AppCompatActivity() {
         val d=android.app.Dialog(this)
         val box=col().apply{setBackgroundColor(bg);setPadding(dp(12),dp(8),dp(12),dp(8))}
         box.addView(row().apply{
-            addView(button("‹"){d.dismiss()})
+            addView(iconButton(R.drawable.ic_nav_back,"Indietro"){d.dismiss()},LinearLayout.LayoutParams(dp(48),dp(48)))
             addView(txt(e.name,18f,true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.MIDDLE},LinearLayout.LayoutParams(0,dp(48),1f))
         })
         box.addView(body,LinearLayout.LayoutParams(-1,0,1f))
@@ -1592,8 +1583,8 @@ class MainActivity : AppCompatActivity() {
         }
         fun move(delta:Int){val next=page+delta;if(next in 0 until pages){page=next;drawPage()}}
         controls.gravity=Gravity.CENTER
-        controls.addView(button("‹ Precedente"){move(-1)},LinearLayout.LayoutParams(0,-1,1f))
-        controls.addView(button("Successiva ›"){move(1)},LinearLayout.LayoutParams(0,-1,1f))
+        controls.addView(iconButton(R.drawable.ic_nav_back,"Pagina precedente"){move(-1)},LinearLayout.LayoutParams(0,-1,1f))
+        controls.addView(iconButton(R.drawable.ic_chevron_right,"Pagina successiva"){move(1)},LinearLayout.LayoutParams(0,-1,1f))
         image.onSwipe={move(it)}
         d.setOnDismissListener{
             generation++
@@ -1647,8 +1638,15 @@ class MainActivity : AppCompatActivity() {
                             player.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
                             player.setOnPreparedListener{p->
                                 status.text="Pronto"
-                                controls.addView(button("Riproduci / Pausa"){if(p.isPlaying)p.pause() else p.start()})
+                                val play=iconButton(R.drawable.ic_play,"Riproduci"){}
+                                fun showState(){
+                                    play.setImageResource(if(p.isPlaying)R.drawable.ic_pause else R.drawable.ic_play)
+                                    play.contentDescription=if(p.isPlaying)"Pausa" else "Riproduci"
+                                }
+                                play.setOnClickListener{if(p.isPlaying)p.pause() else p.start();showState()}
+                                p.setOnCompletionListener{showState()}
                                 controls.addView(button("−10 s"){p.seekTo((p.currentPosition-10000).coerceAtLeast(0))})
+                                controls.addView(play,LinearLayout.LayoutParams(dp(56),dp(56)))
                                 controls.addView(button("+10 s"){p.seekTo((p.currentPosition+10000).coerceAtMost(p.duration))})
                             }
                             player.setOnErrorListener{_,_,_->status.text="Formato audio non supportato";true}
@@ -1702,7 +1700,16 @@ class MainActivity : AppCompatActivity() {
         val t=col().apply{setPadding(dp(12),0,0,0);addView(txt(e.name,15f,true));addView(txt(e.detail,13f,false,muted))}
         r.addView(t,if(compact)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f));if(selecting)r.addView(selectionMark(e),LinearLayout.LayoutParams(dp(28),dp(28)));r.setOnClickListener{tapEntry(e)};r.setOnLongClickListener{toggleSelection(e);true};return r
     }
-    private fun empty(body:LinearLayout){val p=panel();p.addView(txt(accountLabel?:sessionPrefs.getString("account_email",null)?.let{if(connecting)"Connessione in corso…" else "$it · Da ricollegare"}?:"Nessun account collegato",19f,true));p.addView(txt(if(accountLabel==null)"Accedi a Nextcloud per visualizzare i tuoi file." else "Account collegato.",14f,false,muted));p.addView(button(if(accountLabel==null)"Collega account Nextcloud" else "Gestisci account Nextcloud"){accountAction()});body.addView(p)}
+    private fun empty(body:LinearLayout){
+        val p=panel()
+        val access="Accedi a Drive per visualizzare i tuoi file"
+        val saved=sessionPrefs.getString("account_email",null)
+        p.addView(txt(accountLabel?:saved?.let{if(connecting)"Connessione in corso…" else "$it · Da ricollegare"}?:access,19f,true))
+        if(accountLabel!=null)p.addView(txt("Account collegato.",14f,false,muted))
+        else if(saved!=null)p.addView(txt("$access.",14f,false,muted))
+        p.addView(button(if(accountLabel==null)"Collega account" else "Gestisci account"){accountAction()})
+        body.addView(p)
+    }
     private class EntryHolder(val frame:LinearLayout):RecyclerView.ViewHolder(frame)
     private fun files(body:LinearLayout,items:List<Entry>){
         val filtered=if(globalSearch)items else items.filter{it.name.contains(query,true)}
@@ -1738,6 +1745,27 @@ class MainActivity : AppCompatActivity() {
         scaleType=ImageView.ScaleType.FIT_CENTER
         setPadding(dp(9),dp(9),dp(9),dp(9))
     }
+    private fun iconButton(res:Int,description:String,run:()->Unit)=navIcon(res,accent).apply{
+        setPadding(dp(12),dp(12),dp(12),dp(12));contentDescription=description;isFocusable=true;setOnClickListener{run()}
+    }
+    private fun iconRow(res:Int,label:String,run:()->Unit)=row().apply{
+        addView(navIcon(res,ink).apply{setPadding(0,dp(12),dp(12),dp(12))},LinearLayout.LayoutParams(dp(36),dp(48)))
+        addView(txt(label,16f,true),LinearLayout.LayoutParams(0,-2,1f))
+        isFocusable=true;setOnClickListener{run()}
+    }
+    private fun pathArrow()=navIcon(R.drawable.ic_chevron_right,accent).apply{setPadding(0,0,0,0)}
+    private fun glyph(res:Int,size:Int,tint:Int)=androidx.appcompat.content.res.AppCompatResources.getDrawable(this,res)!!.mutate().apply{
+        setTint(tint);setBounds(0,0,dp(size),dp(size))
+    }
+    // Icona One UI dentro un testo; description è ciò che legge TalkBack.
+    private fun android.text.SpannableStringBuilder.icon(res:Int,size:Int,tint:Int,description:String)=append(description,
+        android.text.style.ImageSpan(glyph(res,size,tint),android.text.style.ImageSpan.ALIGN_CENTER),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    private fun iconPath(names:List<String>):CharSequence=android.text.SpannableStringBuilder().apply{
+        names.forEachIndexed{i,name->if(i>0){append(" ");icon(R.drawable.ic_chevron_right,14,ink,">");append(" ")};append(name)}
+    }
+    private fun sortLabel(label:String,up:Boolean,tint:Int):CharSequence=android.text.SpannableStringBuilder(label+" ").apply{
+        icon(if(up)R.drawable.ic_arrow_up else R.drawable.ic_arrow_down,16,tint,if(up)"crescente" else "decrescente")
+    }
     private var settingsOpen=false
     override fun onBackPressed(){if(selecting){cancelSelection()}else if(settingsOpen){settingsOpen=false;render()}else if(globalSearch){switch(3)}else if(folders.isNotEmpty()){folders.removeAt(folders.lastIndex);if(folders.isEmpty())tab=folderOrigin;query="";loadRootFiles();render()}else super.onBackPressed()}
     private fun scrollingHeader(scroll:ScrollView,content:LinearLayout,label:String,icon:Int,description:String,expanded:Float,action:()->Unit){
@@ -1767,7 +1795,7 @@ class MainActivity : AppCompatActivity() {
         root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
         val scroll=ScrollView(this).apply{isFillViewport=true}
         val content=col()
-        scrollingHeader(scroll,content,"Impostazioni Nextcloud",R.drawable.ic_nav_back,"Indietro",36f){settingsOpen=false;render()}
+        scrollingHeader(scroll,content,"Impostazioni",R.drawable.ic_nav_back,"Indietro",36f){settingsOpen=false;render()}
         val body=col().apply{setPadding(dp(12),dp(16),dp(12),dp(24))}
         content.addView(body)
         val spacer=View(this)
@@ -1788,7 +1816,7 @@ class MainActivity : AppCompatActivity() {
         }
         heading("Sincronizza")
         val sync=group()
-        item(sync,"Account Nextcloud",accountLabel?:"Nessun account collegato"){accountAction()}
+        item(sync,"Account",accountLabel?:"Collega account"){accountAction()}
         line(sync)
         item(sync,"Sincronizza usando",modes[prefs.getInt("sync_network",0).coerceIn(0,2)]){
             AlertDialog.Builder(this).setTitle("Sincronizza usando").setSingleChoiceItems(modes,prefs.getInt("sync_network",0)){d,i->prefs.edit().putInt("sync_network",i).apply();OfflineStore.cancel(this);OfflineStore.schedule(this);d.dismiss();settings()}.setNegativeButton("Annulla",null).show()
@@ -1825,7 +1853,7 @@ class MainActivity : AppCompatActivity() {
         line(local)
         item(local,"Modifiche offline", (offlineAccount()?.let{OfflineStore.pending(this,it).size} ?: 0).toString()+" in attesa · sincronizzazione bidirezionale"){showOffline()}
         line(local)
-        item(local,"Rimuovi copie offline","Non elimina gli originali su Nextcloud"){clearOffline()}
+        item(local,"Rimuovi copie offline","Non elimina gli originali su Drive"){clearOffline()}
         line(local)
         item(local,"Svuota cache anteprime",formatSize(thumbnailDisk().listFiles()?.sumOf{it.length()} ?: 0L)){
             confirmOperation("Svuota cache","Eliminare le miniature memorizzate? I file offline saranno conservati."){
@@ -1843,10 +1871,10 @@ class MainActivity : AppCompatActivity() {
         body.addView(local)
         heading("Informazioni")
         val info=group()
-        item(info,"Informazioni su Drive"){val version=packageManager.getPackageInfo(packageName,0);AlertDialog.Builder(this).setTitle("Nextcloud").setMessage("Versione "+version.versionName+" · Build "+version.longVersionCode).setPositiveButton("OK",null).show()}
+        item(info,"Informazioni su Drive"){val version=packageManager.getPackageInfo(packageName,0);AlertDialog.Builder(this).setTitle("Drive").setMessage("Versione "+version.versionName+" · Build "+version.longVersionCode).setPositiveButton("OK",null).show()}
         line(info)
         item(info,"Privacy","Dati e autorizzazioni"){
-            operationMessage("Privacy","Drive si collega al server Nextcloud che indichi tu, con nome utente e password o password app, per visualizzare e gestire file, cartelle e condivisioni. Le credenziali, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app; usa una password app revocabile dal tuo Nextcloud. Le modifiche in attesa vengono sincronizzate con il server secondo le preferenze di rete; in caso di conflitto viene creata una copia separata. La scansione usa Google Play Services. Quando scegli un'app esterna, questa riceve solo il file o link condiviso. Drive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure scollegare l'account dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
+            operationMessage("Privacy","Drive si collega al server che indichi tu, con nome utente e password o password app, per visualizzare e gestire file, cartelle e condivisioni. Le credenziali, gli elenchi, le miniature e le copie offline sono conservati nello spazio privato dell'app; usa una password app revocabile dal tuo server. Le modifiche in attesa vengono sincronizzate con il server secondo le preferenze di rete; in caso di conflitto viene creata una copia separata. La scansione usa Google Play Services. Quando scegli un'app esterna, questa riceve solo il file o link condiviso. Drive non invia file a un proprio server. Puoi cancellare cache e copie locali oppure scollegare l'account dalle impostazioni. Le copie esportate verso altre app restano sotto il controllo di tali app.")
         }
         body.addView(info)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)
@@ -1944,9 +1972,10 @@ class MainActivity : AppCompatActivity() {
             },LinearLayout.LayoutParams(dp(42),dp(48)))
             addView(button("I miei file"){navigateBreadcrumb(0)}.apply{setPadding(dp(4),0,dp(8),0)},LinearLayout.LayoutParams(-2,dp(48)))
             if(globalSearch){
-                addView(txt(" ›  Ricerca: $query",14f,true,accent),LinearLayout.LayoutParams(-2,dp(48)))
+                addView(pathArrow(),LinearLayout.LayoutParams(dp(16),dp(48)))
+                addView(txt("Ricerca: $query",14f,true,accent).apply{setPadding(dp(10),0,dp(10),0)},LinearLayout.LayoutParams(-2,dp(48)))
             }else folders.forEachIndexed{i,e->
-                addView(txt("›",18f,false,accent),LinearLayout.LayoutParams(-2,dp(48)))
+                addView(pathArrow(),LinearLayout.LayoutParams(dp(16),dp(48)))
                 addView(button(e.name){navigateBreadcrumb(i+1)}.apply{
                     setSingleLine(true);maxWidth=dp(240);ellipsize=android.text.TextUtils.TruncateAt.MIDDLE
                     setPadding(dp(10),0,dp(10),0)
@@ -2049,10 +2078,12 @@ class MainActivity : AppCompatActivity() {
             section(body,"Archiviazione");val p=panel();p.addView(txt(quotaText,15f,true));p.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=quotaPercent;progressTintList=android.content.res.ColorStateList.valueOf(accent)});body.addView(p)
         }else{
             val controls=row()
-            controls.addView(txt(sortLabels[sortMode]+(if(ascending)" ↑" else " ↓"),14f,false,muted).apply{
+            controls.addView(txt("",14f,false,muted).apply{
+                text=sortLabel(sortLabels[sortMode],ascending,muted)
+                contentDescription="Ordina per "+sortLabels[sortMode]+(if(ascending)", crescente" else ", decrescente")
                 setPadding(dp(8),dp(12),0,dp(12))
                 setOnClickListener{
-                    val choices=sortLabels.flatMap{listOf(it+" ↑",it+" ↓")}.toTypedArray()
+                    val choices=sortLabels.flatMap{listOf(sortLabel(it,true,ink),sortLabel(it,false,ink))}.toTypedArray<CharSequence>()
                     AlertDialog.Builder(this@MainActivity).setTitle("Ordina per").setSingleChoiceItems(choices,sortMode*2+(if(ascending)0 else 1)){d,i->sortMode=i/2;ascending=i%2==0;d.dismiss();render()}.setNegativeButton("Annulla",null).show()
                 }
             },LinearLayout.LayoutParams(0,-2,1f))

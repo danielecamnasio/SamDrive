@@ -103,7 +103,7 @@ internal object Nextcloud {
         return "https://" + uri.host + port + path
     }
 
-    private fun cfg(): Config = config ?: throw IOException("Account Nextcloud non collegato.")
+    private fun cfg(): Config = config ?: throw IOException("Account non collegato.")
 
     fun encodePath(path: String): String =
         path.split('/').filter { it.isNotEmpty() }.joinToString("/") { Uri.encode(it) }
@@ -191,18 +191,18 @@ internal object Nextcloud {
         val code = conn.responseCode
         if (code !in 200..299) throw IOException(
             when (code) {
-                401 -> "Accesso Nextcloud negato: controlla nome utente e password (o password app)."
-                403 -> "Nextcloud ha negato l'operazione. Verifica permessi e spazio disponibile."
-                404 -> "File o cartella non disponibile su Nextcloud."
-                405 -> "Operazione non supportata dal server Nextcloud."
+                401 -> "Accesso negato: controlla nome utente e password (o password app)."
+                403 -> "Il server ha negato l'operazione. Verifica permessi e spazio disponibile."
+                404 -> "File o cartella non disponibile su Drive."
+                405 -> "Operazione non supportata dal server."
                 409 -> "Conflitto: aggiorna l'elenco e riprova."
                 412 -> "Il file è cambiato sul server: aggiorna e riprova."
-                413 -> "File troppo grande per il server Nextcloud."
-                423 -> "File bloccato sul server Nextcloud. Riprova tra poco."
-                429 -> "Troppe richieste a Nextcloud. Riprova tra poco."
-                507 -> "Spazio insufficiente su Nextcloud."
-                in 500..599 -> "Server Nextcloud temporaneamente non disponibile. Riprova."
-                else -> "Errore Nextcloud (HTTP $code)"
+                413 -> "File troppo grande per il server."
+                423 -> "File bloccato sul server. Riprova tra poco."
+                429 -> "Troppe richieste al server. Riprova tra poco."
+                507 -> "Spazio insufficiente sul server."
+                in 500..599 -> "Server temporaneamente non disponibile. Riprova."
+                else -> "Errore del server (HTTP $code)"
             }
         )
     }
@@ -336,9 +336,9 @@ internal object Nextcloud {
                 val message = meta?.optString("message").orEmpty()
                 throw IOException(
                     when {
-                        code == 401 -> "Accesso Nextcloud negato: controlla nome utente e password (o password app)."
-                        message.isNotBlank() -> "Nextcloud: $message"
-                        else -> "Errore Nextcloud (HTTP $code)"
+                        code == 401 -> "Accesso negato: controlla nome utente e password (o password app)."
+                        message.isNotBlank() -> "Server: $message"
+                        else -> "Errore del server (HTTP $code)"
                     }
                 )
             }

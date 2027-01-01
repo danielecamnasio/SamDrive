@@ -103,15 +103,16 @@ class MainActivity : AppCompatActivity() {
             addView(server);addView(user)
             val passRow=row()
             passRow.addView(password,LinearLayout.LayoutParams(0,-2,1f))
-            passRow.addView(txt("👁",20f).apply{setPadding(dp(12),dp(8),dp(4),dp(8));contentDescription="Mostra password"
+            passRow.addView(navIcon(R.drawable.ic_password_show,muted).apply{setPadding(dp(12),dp(12),dp(12),dp(12));contentDescription="Mostra password"
                 setOnClickListener{
                     val shown=(password.inputType and android.text.InputType.TYPE_MASK_VARIATION)==
                         android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                     password.inputType=android.text.InputType.TYPE_CLASS_TEXT or
                         if(shown)android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD else android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    setImageResource(if(shown)R.drawable.ic_password_show else R.drawable.ic_password_hide)
                     contentDescription=if(shown)"Mostra password" else "Nascondi password"
                     password.setSelection(password.text?.length?:0)
-                }})
+                }},LinearLayout.LayoutParams(dp(48),dp(48)))
             addView(passRow)
         }
         val d=AlertDialog.Builder(this).setTitle("Account Nextcloud").setView(body)
@@ -175,54 +176,16 @@ class MainActivity : AppCompatActivity() {
     private fun toggleSelection(e:Entry){selecting=true;if(!selected.add(e))selected.remove(e);render()}
     private fun tapEntry(e:Entry){if(selecting || tab==4)toggleSelection(e) else openEntry(e)}
     private fun selectionMark(e:Entry)=selectionCircle(e in selected)
-    private fun selectionCircle(checked:Boolean):View=object:View(this){
-        private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        init{contentDescription=if(checked)"Selezionato" else "Non selezionato";minimumWidth=dp(28);minimumHeight=dp(28)}
-        override fun onDraw(canvas:android.graphics.Canvas){
-            super.onDraw(canvas)
-            val scale=minOf(width,height,dp(22))/24f
-            if(scale<=0f)return
-            canvas.save()
-            canvas.translate((width-24*scale)/2,(height-24*scale)/2)
-            canvas.scale(scale,scale)
-            paint.strokeCap=android.graphics.Paint.Cap.ROUND
-            paint.strokeJoin=android.graphics.Paint.Join.ROUND
-            if(checked){
-                paint.style=android.graphics.Paint.Style.FILL
-                paint.color=accent
-                canvas.drawCircle(12f,12f,11.5f,paint)
-                paint.style=android.graphics.Paint.Style.STROKE
-                paint.strokeWidth=2.3f
-                paint.color=Color.BLACK
-                val tick=android.graphics.Path().apply{moveTo(6.5f,12f);lineTo(10.3f,15.7f);lineTo(17.5f,8.2f)}
-                canvas.drawPath(tick,paint)
-            }else{
-                paint.style=android.graphics.Paint.Style.STROKE
-                paint.strokeWidth=1.8f
-                paint.color=if(dark)0xff696969.toInt() else 0xff777777.toInt()
-                canvas.drawCircle(12f,12f,10.8f,paint)
-            }
-            canvas.restore()
-        }
+    private fun selectionCircle(checked:Boolean):View=navIcon(if(checked)R.drawable.ic_check_on else R.drawable.ic_check_off,if(checked)accent else muted).apply{
+        scaleType=ImageView.ScaleType.CENTER_INSIDE;setPadding(0,0,0,0)
+        contentDescription=if(checked)"Selezionato" else "Non selezionato"
     }
-    private fun actionIcon(index:Int):View=object:View(this){
-        private val pen=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
-            color=accent;style=android.graphics.Paint.Style.STROKE;strokeWidth=1.8f
-            strokeCap=android.graphics.Paint.Cap.ROUND;strokeJoin=android.graphics.Paint.Join.ROUND
-        }
-        override fun onDraw(canvas:android.graphics.Canvas){
-            super.onDraw(canvas)
-            val scale=minOf(width,height)/24f
-            canvas.save();canvas.translate((width-24*scale)/2,(height-24*scale)/2);canvas.scale(scale,scale)
-            when(index){
-                0->{if(tab==4){canvas.drawArc(4f,5f,20f,21f,-90f,285f,false,pen);canvas.drawLine(4f,5f,4f,12f,pen);canvas.drawLine(4f,5f,11f,5f,pen)}else{canvas.drawLine(3f,12f,19f,12f,pen);canvas.drawLine(14f,7f,19f,12f,pen);canvas.drawLine(14f,17f,19f,12f,pen);canvas.drawLine(21f,5f,21f,19f,pen)}}
-                1->{canvas.drawRoundRect(8f,8f,21f,21f,2f,2f,pen);val p=android.graphics.Path().apply{moveTo(16f,5f);lineTo(16f,3f);lineTo(3f,3f);lineTo(3f,16f);lineTo(5f,16f)};canvas.drawPath(p,pen)}
-                2->{canvas.drawLine(4f,6f,20f,6f,pen);canvas.drawLine(9f,3f,15f,3f,pen);val p=android.graphics.Path().apply{moveTo(6f,6f);lineTo(7f,21f);lineTo(17f,21f);lineTo(18f,6f)};canvas.drawPath(p,pen);canvas.drawLine(10f,10f,10f,17f,pen);canvas.drawLine(14f,10f,14f,17f,pen)}
-                else->{pen.style=android.graphics.Paint.Style.FILL;for(y in listOf(5f,12f,19f))canvas.drawCircle(12f,y,1.7f,pen);pen.style=android.graphics.Paint.Style.STROKE}
-            }
-            canvas.restore()
-        }
-    }
+    private fun actionIcon(index:Int):View=navIcon(when(index){
+        0->if(tab==4)R.drawable.ic_restore else R.drawable.ic_move
+        1->R.drawable.ic_copy
+        2->R.drawable.ic_nav_trash
+        else->R.drawable.ic_more
+    },accent).apply{setPadding(0,0,0,0)}
     private fun selectionBar():View=row().apply{
         background=shape(if(dark)0xf0333333.toInt() else 0xf0e6e6e6.toInt(),32)
         gravity=Gravity.CENTER;setPadding(dp(8),0,dp(8),0)
@@ -567,19 +530,19 @@ class MainActivity : AppCompatActivity() {
             val token=accessToken ?: return
             val parent=chain.last().first
             val gen=++generation
-            heading.text=chain.joinToString(" › "){it.second}
+            heading.text=iconPath(chain.map{it.second})
             rows.removeAllViews();rows.addView(txt("Caricamento…",14f,false,muted));choose.isEnabled=false
             Thread{
                 val result=runCatching{Nextcloud.listChildren(if(parent=="root")"" else parent).filter{it.folder}.sortedBy{it.name.lowercase()}}
                 runOnUiThread{
                     if(dialog.isShowing && gen==generation && accountLabel==email){
                         rows.removeAllViews()
-                        if(chain.size>1)rows.addView(button("‹ Cartella superiore"){chain.removeAt(chain.lastIndex);load()})
+                        if(chain.size>1)rows.addView(iconRow(R.drawable.ic_nav_back,"Cartella superiore"){chain.removeAt(chain.lastIndex);load()})
                         result.onSuccess{items->
                             choose.isEnabled=true
                             for(item in items){
                                 val id=item.path;val name=item.name
-                                if(entries.none{it.id==id})rows.addView(button("📁  $name"){chain.add(id to name);load()}.apply{gravity=Gravity.START})
+                                if(entries.none{it.id==id})rows.addView(iconRow(R.drawable.ic_nav_folder,name){chain.add(id to name);load()})
                             }
                             if(items.isEmpty())rows.addView(txt("Nessuna sottocartella",14f,false,muted))
                         }.onFailure{rows.addView(txt(it.message?:"Errore",14f,false,muted));rows.addView(button("Riprova"){load()})}
@@ -995,15 +958,16 @@ class MainActivity : AppCompatActivity() {
         val p=col().apply{setPadding(dp(16),dp(8),dp(16),dp(16))}
         val scroll=ScrollView(this).apply{addView(p)}
         val d=AlertDialog.Builder(this).setTitle(current?.name ?: "Disponibili offline").setView(scroll).setPositiveButton("Chiudi",null).create()
-        if(parent!=null)p.addView(button("‹ Cartella superiore"){d.dismiss();showOffline(current?.parent?.takeIf{it in ids})})
+        if(parent!=null)p.addView(iconRow(R.drawable.ic_nav_back,"Cartella superiore"){d.dismiss();showOffline(current?.parent?.takeIf{it in ids})})
         p.addView(txt(formatSize(all.sumOf{it.file.length()}+pending.sumOf{it.file.length()})+" / "+OfflineStore.limitLabel(this)+" · "+pending.size+" modifiche in attesa",14f,false,muted))
         if(items.isEmpty())p.addView(txt("Nessun elemento in questa cartella.",16f))
         for(item in items){
             val edit=pending.firstOrNull{it.id==item.id}
             p.addView(row().apply{
+                if(item.folder)addView(navIcon(R.drawable.ic_nav_folder,ink).apply{setPadding(0,dp(12),dp(12),dp(12))},LinearLayout.LayoutParams(dp(36),dp(48)))
                 addView(col().apply{
                     setPadding(0,dp(8),0,dp(8))
-                    addView(txt((if(item.folder)"📁 " else "")+item.name,16f,true))
+                    addView(txt(item.name,16f,true))
                     addView(txt(if(item.folder)all.count{it.parent==item.id}.toString()+" elementi" else formatSize(item.file.length())+(if(edit!=null)" · Modifica in attesa" else ""),13f,false,muted))
                     setOnClickListener{if(item.folder){d.dismiss();showOffline(item.id)}else openSaved(item)}
                 },LinearLayout.LayoutParams(0,-2,1f))
@@ -1261,7 +1225,27 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(state:Bundle?){super.onCreate(state);Thread{val cutoff=System.currentTimeMillis()-24*60*60*1000L;cacheDir.listFiles()?.filter{it.name.startsWith("drive-preview-") || it.name.startsWith("drive-download-") || it.name.startsWith("offline-stage-")}?.filter{it.lastModified()<cutoff}?.forEach{it.delete()};java.io.File(cacheDir,"offline-open").listFiles()?.filter{it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}}.start();tab=state?.getInt("tab")?:0;grid=state?.getBoolean("grid")?:false;editOfflineId=state?.getString("offline_edit_id");editOfflineEmail=state?.getString("offline_edit_email");editOfflineBase=state?.getString("offline_edit_base");editNativeReplace=state?.getBoolean("offline_edit_native")?:false;prepareListing();restoreSession();render()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putBoolean("grid",grid);out.putString("offline_edit_id",editOfflineId);out.putString("offline_edit_email",editOfflineEmail);out.putString("offline_edit_base",editOfflineBase);out.putBoolean("offline_edit_native",editNativeReplace);super.onSaveInstanceState(out)}
     private fun switch(i:Int){selecting=false;selected.clear();tab=i;folders.clear();query="";globalSearch=false;loadRootFiles();render()}
-    private fun fallbackIcon(e:Entry)=txt(when(e.kind){"folder"->"▰";"pdf"->"PDF";"sheet"->"▦";"video"->"▶";"audio"->"♪";"text"->"TXT";else->"▤"},if(e.kind=="pdf" || e.kind=="text")12f else 25f,true,Color.WHITE).apply{gravity=Gravity.CENTER;background=shape(when(e.kind){"folder"->0xffe6ac25.toInt();"pdf"->0xffe63243.toInt();"sheet"->0xff24985a.toInt();"video"->0xff7954b6.toInt();"audio"->0xffb45382.toInt();"text"->0xff6a7584.toInt();else->0xff3567ee.toInt()},9);layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
+    private fun fileTypeIcon(e:Entry):Int=when(e.kind){
+        "image"->R.drawable.ic_file_image
+        "video"->R.drawable.ic_file_video
+        "audio"->R.drawable.ic_file_audio
+        "pdf"->R.drawable.ic_file_adobe
+        "sheet"->R.drawable.ic_file_excel
+        else->when(e.name.substringAfterLast('.',"").lowercase()){
+            "doc","docx","odt"->R.drawable.ic_file_word
+            "xls","xlsx","ods","csv"->R.drawable.ic_file_excel
+            "ppt","pptx","odp"->R.drawable.ic_file_ppt
+            "pdf"->R.drawable.ic_file_adobe
+            "zip","rar","7z","tar","gz"->R.drawable.ic_file_zip
+            "apk"->R.drawable.ic_file_apk
+            "htm","html"->R.drawable.ic_file_html
+            else->if(e.kind=="text")R.drawable.ic_file_txt else R.drawable.ic_file_etc
+        }
+    }
+    private fun fallbackIcon(e:Entry):View=ImageView(this).apply{
+        setImageResource(fileTypeIcon(e));scaleType=ImageView.ScaleType.FIT_CENTER
+        layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))
+    }
     private val thumbnails=object:android.util.LruCache<String,android.graphics.Bitmap>(16*1024*1024){override fun sizeOf(key:String,value:android.graphics.Bitmap)=value.byteCount}
     private val imagePool=java.util.concurrent.Executors.newFixedThreadPool(2)
     private val thumbnailPool=java.util.concurrent.Executors.newFixedThreadPool(2)
@@ -1322,7 +1306,13 @@ class MainActivity : AppCompatActivity() {
             addView(fileIcon(e))
             val labels=col().apply{
                 setPadding(dp(18),0,0,0)
-                addView(txt(e.name+(if(e.id!=null && offlineAccount()?.let{OfflineStore.get(this@MainActivity,it,e.id)}!=null)"  ↓" else ""),19f).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+                addView(txt(e.name,19f).apply{
+                    maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
+                    if(e.id!=null && offlineAccount()?.let{OfflineStore.get(this@MainActivity,it,e.id)}!=null){
+                        setCompoundDrawablesRelative(null,null,glyph(R.drawable.ic_nav_offline,16,muted),null)
+                        compoundDrawablePadding=dp(6);contentDescription=e.name+", disponibile offline"
+                    }
+                },LinearLayout.LayoutParams(-2,-2))
                 addView(row().apply{addView(txt(dateLabel(e),14f,false,muted),LinearLayout.LayoutParams(0,-2,1f));addView(if(e.kind=="folder")countLabel(e) else txt(e.detail,14f,false,muted))})
             }
             addView(labels,LinearLayout.LayoutParams(0,-2,1f))
@@ -1335,6 +1325,7 @@ class MainActivity : AppCompatActivity() {
         val side=((resources.displayMetrics.widthPixels-dp(64))/4).coerceAtLeast(dp(48))
         layoutParams=LinearLayout.LayoutParams(-1,side)
         val art=if(e.kind=="folder")folderArt() else fileIcon(e)
+        if(art is ImageView)art.apply{background=shape(card,9);setPadding(0,dp(4),0,dp(26))}
         addView(art,FrameLayout.LayoutParams(-1,-1))
         addView(txt(e.name,12f,true,Color.WHITE).apply{setSingleLine(true);ellipsize=android.text.TextUtils.TruncateAt.MIDDLE;setPadding(dp(5),0,dp(5),dp(4));if(e.kind!="folder")setBackgroundColor(0x99000000.toInt())},FrameLayout.LayoutParams(-1,dp(24),Gravity.BOTTOM))
         if(selecting)addView(selectionMark(e).apply{background=shape(card,20)},FrameLayout.LayoutParams(dp(28),dp(28),Gravity.TOP or Gravity.LEFT));contentDescription=e.name;setOnClickListener{tapEntry(e)};setOnLongClickListener{toggleSelection(e);true}
@@ -1343,7 +1334,7 @@ class MainActivity : AppCompatActivity() {
         if(e.kind=="folder")return folderArt().apply{layoutParams=LinearLayout.LayoutParams(dp(42),dp(42))}
         if(e.kind!="image")return fallbackIcon(e)
         val frame=FrameLayout(this).apply{layoutParams=LinearLayout.LayoutParams(dp(42),dp(42));background=shape(card,9);clipToOutline=true}
-        val image=ImageView(this).apply{scaleType=ImageView.ScaleType.CENTER_CROP;setImageResource(android.R.drawable.ic_menu_gallery)}
+        val image=ImageView(this).apply{scaleType=ImageView.ScaleType.CENTER_CROP;setImageResource(R.drawable.ic_file_image)}
         frame.addView(image,FrameLayout.LayoutParams(-1,-1))
         val token=accessToken
         val id=e.id ?: return frame
@@ -1466,7 +1457,7 @@ class MainActivity : AppCompatActivity() {
         val d=android.app.Dialog(this)
         val box=col().apply{setBackgroundColor(bg);setPadding(dp(12),dp(8),dp(12),dp(8))}
         val top=row()
-        top.addView(button("‹"){d.dismiss()})
+        top.addView(iconButton(R.drawable.ic_nav_back,"Indietro"){d.dismiss()},LinearLayout.LayoutParams(dp(48),dp(48)))
         val title=txt("",18f,true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.MIDDLE}
         top.addView(title,LinearLayout.LayoutParams(0,dp(48),1f))
         box.addView(top)
@@ -1494,9 +1485,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
         fun move(delta:Int){val next=index+delta;if(next in list.indices){index=next;load()}}
-        footer.addView(button("‹"){move(-1)})
+        footer.addView(iconButton(R.drawable.ic_nav_back,"Immagine precedente"){move(-1)},LinearLayout.LayoutParams(dp(48),dp(48)))
         footer.addView(count,LinearLayout.LayoutParams(0,dp(48),1f))
-        footer.addView(button("›"){move(1)})
+        footer.addView(iconButton(R.drawable.ic_chevron_right,"Immagine successiva"){move(1)},LinearLayout.LayoutParams(dp(48),dp(48)))
         box.addView(footer);image.onSwipe={move(it)}
         d.setContentView(box);d.show();d.window?.setLayout(-1,-1)
         load()
@@ -1521,7 +1512,7 @@ class MainActivity : AppCompatActivity() {
         val d=android.app.Dialog(this)
         val box=col().apply{setBackgroundColor(bg);setPadding(dp(12),dp(8),dp(12),dp(8))}
         box.addView(row().apply{
-            addView(button("‹"){d.dismiss()})
+            addView(iconButton(R.drawable.ic_nav_back,"Indietro"){d.dismiss()},LinearLayout.LayoutParams(dp(48),dp(48)))
             addView(txt(e.name,18f,true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.MIDDLE},LinearLayout.LayoutParams(0,dp(48),1f))
         })
         box.addView(body,LinearLayout.LayoutParams(-1,0,1f))
@@ -1592,8 +1583,8 @@ class MainActivity : AppCompatActivity() {
         }
         fun move(delta:Int){val next=page+delta;if(next in 0 until pages){page=next;drawPage()}}
         controls.gravity=Gravity.CENTER
-        controls.addView(button("‹ Precedente"){move(-1)},LinearLayout.LayoutParams(0,-1,1f))
-        controls.addView(button("Successiva ›"){move(1)},LinearLayout.LayoutParams(0,-1,1f))
+        controls.addView(iconButton(R.drawable.ic_nav_back,"Pagina precedente"){move(-1)},LinearLayout.LayoutParams(0,-1,1f))
+        controls.addView(iconButton(R.drawable.ic_chevron_right,"Pagina successiva"){move(1)},LinearLayout.LayoutParams(0,-1,1f))
         image.onSwipe={move(it)}
         d.setOnDismissListener{
             generation++
@@ -1647,8 +1638,15 @@ class MainActivity : AppCompatActivity() {
                             player.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
                             player.setOnPreparedListener{p->
                                 status.text="Pronto"
-                                controls.addView(button("Riproduci / Pausa"){if(p.isPlaying)p.pause() else p.start()})
+                                val play=iconButton(R.drawable.ic_play,"Riproduci"){}
+                                fun showState(){
+                                    play.setImageResource(if(p.isPlaying)R.drawable.ic_pause else R.drawable.ic_play)
+                                    play.contentDescription=if(p.isPlaying)"Pausa" else "Riproduci"
+                                }
+                                play.setOnClickListener{if(p.isPlaying)p.pause() else p.start();showState()}
+                                p.setOnCompletionListener{showState()}
                                 controls.addView(button("−10 s"){p.seekTo((p.currentPosition-10000).coerceAtLeast(0))})
+                                controls.addView(play,LinearLayout.LayoutParams(dp(56),dp(56)))
                                 controls.addView(button("+10 s"){p.seekTo((p.currentPosition+10000).coerceAtMost(p.duration))})
                             }
                             player.setOnErrorListener{_,_,_->status.text="Formato audio non supportato";true}
@@ -1737,6 +1735,27 @@ class MainActivity : AppCompatActivity() {
         imageTintList=android.content.res.ColorStateList.valueOf(tint)
         scaleType=ImageView.ScaleType.FIT_CENTER
         setPadding(dp(9),dp(9),dp(9),dp(9))
+    }
+    private fun iconButton(res:Int,description:String,run:()->Unit)=navIcon(res,accent).apply{
+        setPadding(dp(12),dp(12),dp(12),dp(12));contentDescription=description;isFocusable=true;setOnClickListener{run()}
+    }
+    private fun iconRow(res:Int,label:String,run:()->Unit)=row().apply{
+        addView(navIcon(res,ink).apply{setPadding(0,dp(12),dp(12),dp(12))},LinearLayout.LayoutParams(dp(36),dp(48)))
+        addView(txt(label,16f,true),LinearLayout.LayoutParams(0,-2,1f))
+        isFocusable=true;setOnClickListener{run()}
+    }
+    private fun pathArrow()=navIcon(R.drawable.ic_chevron_right,accent).apply{setPadding(0,0,0,0)}
+    private fun glyph(res:Int,size:Int,tint:Int)=androidx.appcompat.content.res.AppCompatResources.getDrawable(this,res)!!.mutate().apply{
+        setTint(tint);setBounds(0,0,dp(size),dp(size))
+    }
+    // Icona One UI dentro un testo; description è ciò che legge TalkBack.
+    private fun android.text.SpannableStringBuilder.icon(res:Int,size:Int,tint:Int,description:String)=append(description,
+        android.text.style.ImageSpan(glyph(res,size,tint),android.text.style.ImageSpan.ALIGN_CENTER),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    private fun iconPath(names:List<String>):CharSequence=android.text.SpannableStringBuilder().apply{
+        names.forEachIndexed{i,name->if(i>0){append(" ");icon(R.drawable.ic_chevron_right,14,ink,">");append(" ")};append(name)}
+    }
+    private fun sortLabel(label:String,up:Boolean,tint:Int):CharSequence=android.text.SpannableStringBuilder(label+" ").apply{
+        icon(if(up)R.drawable.ic_arrow_up else R.drawable.ic_arrow_down,16,tint,if(up)"crescente" else "decrescente")
     }
     private var settingsOpen=false
     override fun onBackPressed(){if(selecting){cancelSelection()}else if(settingsOpen){settingsOpen=false;render()}else if(globalSearch){switch(3)}else if(folders.isNotEmpty()){folders.removeAt(folders.lastIndex);if(folders.isEmpty())tab=folderOrigin;query="";loadRootFiles();render()}else super.onBackPressed()}
@@ -1944,9 +1963,10 @@ class MainActivity : AppCompatActivity() {
             },LinearLayout.LayoutParams(dp(42),dp(48)))
             addView(button("I miei file"){navigateBreadcrumb(0)}.apply{setPadding(dp(4),0,dp(8),0)},LinearLayout.LayoutParams(-2,dp(48)))
             if(globalSearch){
-                addView(txt(" ›  Ricerca: $query",14f,true,accent),LinearLayout.LayoutParams(-2,dp(48)))
+                addView(pathArrow(),LinearLayout.LayoutParams(dp(16),dp(48)))
+                addView(txt("Ricerca: $query",14f,true,accent).apply{setPadding(dp(10),0,dp(10),0)},LinearLayout.LayoutParams(-2,dp(48)))
             }else folders.forEachIndexed{i,e->
-                addView(txt("›",18f,false,accent),LinearLayout.LayoutParams(-2,dp(48)))
+                addView(pathArrow(),LinearLayout.LayoutParams(dp(16),dp(48)))
                 addView(button(e.name){navigateBreadcrumb(i+1)}.apply{
                     setSingleLine(true);maxWidth=dp(240);ellipsize=android.text.TextUtils.TruncateAt.MIDDLE
                     setPadding(dp(10),0,dp(10),0)
@@ -2049,10 +2069,12 @@ class MainActivity : AppCompatActivity() {
             section(body,"Archiviazione");val p=panel();p.addView(txt(quotaText,15f,true));p.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=quotaPercent;progressTintList=android.content.res.ColorStateList.valueOf(accent)});body.addView(p)
         }else{
             val controls=row()
-            controls.addView(txt(sortLabels[sortMode]+(if(ascending)" ↑" else " ↓"),14f,false,muted).apply{
+            controls.addView(txt("",14f,false,muted).apply{
+                text=sortLabel(sortLabels[sortMode],ascending,muted)
+                contentDescription="Ordina per "+sortLabels[sortMode]+(if(ascending)", crescente" else ", decrescente")
                 setPadding(dp(8),dp(12),0,dp(12))
                 setOnClickListener{
-                    val choices=sortLabels.flatMap{listOf(it+" ↑",it+" ↓")}.toTypedArray()
+                    val choices=sortLabels.flatMap{listOf(sortLabel(it,true,ink),sortLabel(it,false,ink))}.toTypedArray<CharSequence>()
                     AlertDialog.Builder(this@MainActivity).setTitle("Ordina per").setSingleChoiceItems(choices,sortMode*2+(if(ascending)0 else 1)){d,i->sortMode=i/2;ascending=i%2==0;d.dismiss();render()}.setNegativeButton("Annulla",null).show()
                 }
             },LinearLayout.LayoutParams(0,-2,1f))

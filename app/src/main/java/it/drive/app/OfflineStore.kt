@@ -102,7 +102,7 @@ internal object OfflineStore {
         scheduler.schedule(job)
     }
     fun cancel(c:Context){c.getSystemService(JobScheduler::class.java).cancel(JOB)}
-    private class DriveHttpError(val code:Int):IOException("Nextcloud: HTTP "+code)
+    private class DriveHttpError(val code:Int):IOException("Server: HTTP "+code)
     private fun info(token:String,id:String):JSONObject{
         val item=try{Nextcloud.propfind(id,0).firstOrNull()}
             catch(e:IOException){

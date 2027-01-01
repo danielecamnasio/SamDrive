@@ -898,7 +898,7 @@ class MainActivity : AppCompatActivity() {
         val email=accountLabel
         if(email==null || accessToken==null){operationMessage("Offline","Collega un account Nextcloud.");return}
         if(entries.isEmpty() || entries.any{it.id==null}){operationMessage("Offline","Seleziona uno o più file o cartelle.");return}
-        if(!OfflineStore.allowed(this)){operationMessage("Offline","La rete attuale non è consentita dalle preferenze di sincronizzazione. Modificale in Impostazioni Nextcloud.");return}
+        if(!OfflineStore.allowed(this)){operationMessage("Offline","La rete attuale non è consentita dalle preferenze di sincronizzazione. Modificale in Impostazioni.");return}
         confirmOperation("Disponibilità offline","Salvare "+entries.size+" elementi, incluse le sottocartelle? Le copie si aggiornano dal cloud; puoi importare modifiche locali da Disponibili offline."){
             runDriveOperation("Salvataggio offline",refresh=true,transfer=true){token->
                 var done=0
@@ -1767,7 +1767,7 @@ class MainActivity : AppCompatActivity() {
         root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);i}
         val scroll=ScrollView(this).apply{isFillViewport=true}
         val content=col()
-        scrollingHeader(scroll,content,"Impostazioni Nextcloud",R.drawable.ic_nav_back,"Indietro",36f){settingsOpen=false;render()}
+        scrollingHeader(scroll,content,"Impostazioni",R.drawable.ic_nav_back,"Indietro",36f){settingsOpen=false;render()}
         val body=col().apply{setPadding(dp(12),dp(16),dp(12),dp(24))}
         content.addView(body)
         val spacer=View(this)

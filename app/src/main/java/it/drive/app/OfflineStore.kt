@@ -40,7 +40,7 @@ internal object OfflineStore {
     }
     private fun checkQuota(c:Context,email:String,newBytes:Long,replaced:Long=0){
         if(newBytes>logicalRemaining(c,email,replaced))
-            throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni Nextcloud.")
+            throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni.")
     }
     private fun commitStage(c:Context,stage:File,dest:File){
         checkSpace(c,stage)
@@ -153,7 +153,7 @@ internal object OfflineStore {
                 conn.inputStream.use{input->staging.outputStream().use{out->
                     val bytes=ByteArray(65536);var count=0L
                     while(true){guard();val n=input.read(bytes);if(n<0)break;count+=n
-                        if(count>available)throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni Nextcloud.")
+                        if(count>available)throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni.")
                         checkSpace(c,staging,n.toLong());out.write(bytes,0,n)
                     }
                 }}
@@ -232,7 +232,7 @@ internal object OfflineStore {
             val input=c.contentResolver.openInputStream(uri) ?: throw IOException("Impossibile leggere il file modificato.")
             input.use{source->stage.outputStream().use{out->
                 var size=0L;val bytes=ByteArray(65536)
-                while(true){if(account(c)!=email)throw IOException("Account cambiato.");val n=source.read(bytes);if(n<0)break;size+=n;if(size>available)throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni Nextcloud.");checkSpace(c,stage,n.toLong());out.write(bytes,0,n)}
+                while(true){if(account(c)!=email)throw IOException("Account cambiato.");val n=source.read(bytes);if(n<0)break;size+=n;if(size>available)throw IOException("Limite offline raggiunto ("+limitLabel(c)+"). Modificalo in Impostazioni.");checkSpace(c,stage,n.toLong());out.write(bytes,0,n)}
             }}
             synchronized(lock){
                 if(account(c)!=email || get(c,email,id)==null)throw IOException("Account o copia non disponibili.")
